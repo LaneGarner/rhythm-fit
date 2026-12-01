@@ -19,6 +19,7 @@ export const watchWorkout =
         installationStatus?(): Promise<WatchInstallationStatus>;
         start(type: WatchWorkoutType): Promise<void>;
         exchangeSet(snapshot: string): Promise<string | null>;
+        exchangeActivityTimer?(snapshot: string): Promise<string[]>;
         matches(type: WatchWorkoutType): Promise<boolean>;
         addListener(
           event: 'onCompanionUpdate',

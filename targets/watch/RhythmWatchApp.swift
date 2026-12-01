@@ -2,6 +2,7 @@ import CoreLocation
 import HealthKit
 import WatchConnectivity
 import SwiftUI
+import UserNotifications
 
 @main
 struct RhythmWatchApp: App {
@@ -36,8 +37,69 @@ struct CurrentSet: Decodable {
     var deadline: Double?
 }
 
+struct ActivityTimerState: Codable {
+    var activityId: String
+    var setId: String
+    var title: String
+    var duration: Double
+    var elapsed: Double
+    var isRunning: Bool
+    var startedAt: Double?
+    var revision: String
+    var completed: Bool?
+
+    func elapsedSeconds(at date: Date = .now) -> Double {
+        min(duration, max(0, floor(isRunning && startedAt != nil
+            ? (date.timeIntervalSince1970 * 1000 - startedAt!) / 1000 : elapsed)))
+    }
+}
+
+struct ActivityTimerSnapshot: Decodable {
+    var version: Int
+    var sentAt: Double?
+    var timer: ActivityTimerState?
+    var acknowledgedActionIds: [String]
+}
+
+struct ActivityTimerAction: Codable {
+    var version = 1
+    var id: String
+    var baseRevision: String
+    var activityId: String
+    var setId: String
+    var command: String
+    var at: Double
+    var elapsed: Double
+}
+
+// Persist the timer, outbox, and ordering token together so an interruption
+// cannot save optimistic state without the corresponding offline action.
+struct ActivityTimerReplica: Codable {
+    var timer: ActivityTimerState?
+    var actions: [ActivityTimerAction] = []
+    var lastSnapshotAt: Double?
+
+    mutating func receive(_ snapshot: ActivityTimerSnapshot) -> Bool {
+        guard snapshot.version == 1 else { return false }
+        if let sentAt = snapshot.sentAt {
+            guard sentAt.isFinite, lastSnapshotAt == nil || sentAt > lastSnapshotAt! else { return false }
+            lastSnapshotAt = sentAt
+        } else if lastSnapshotAt != nil {
+            return false
+        }
+        let acknowledged = Set(snapshot.acknowledgedActionIds)
+        actions.removeAll { acknowledged.contains($0.id) }
+        // A pending local chain remains authoritative until its base changes
+        // on the phone or the phone acknowledges every action in that chain.
+        if actions.first == nil || snapshot.timer?.revision != actions.first?.baseRevision {
+            timer = snapshot.timer
+        }
+        return true
+    }
+}
+
 @MainActor
-final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate, HKWorkoutSessionDelegate, CLLocationManagerDelegate, WCSessionDelegate {
+final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate, HKWorkoutSessionDelegate, CLLocationManagerDelegate, WCSessionDelegate, UNUserNotificationCenterDelegate {
     @Published var title = "Strength training"
     @Published var isStrength = true
     @Published var startedAt: Date?
@@ -47,9 +109,172 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
     @Published var busy = false
     @Published var currentSet: CurrentSet?
     @Published var completing = false
+    @Published var activityTimer: ActivityTimerState?
+    @Published var timerSyncPending = false
+    private var timerActions: [ActivityTimerAction] = []
+    private var timerHapticTask: Task<Void, Never>?
+    private var timerCompletionRevision: String?
+    private var timerCompletionSignature: String?
+    private var timerScheduleToken: String?
+    private var scheduledTimerCompletion: (revision: String, deadline: Double)?
+    private var lastTimerSnapshotAt: Double?
+    private var lastTimerTransferSignature: String?
+    private let timerNotificationKey = "Rhythm.watchActivityTimerNotification"
+    private let timerStateKey = "Rhythm.watchActivityTimer"
+    private let timerActionsKey = "Rhythm.watchActivityTimerActions"
+
+    private func saveActivityTimer() {
+        let replica = ActivityTimerReplica(timer: activityTimer, actions: timerActions,
+            lastSnapshotAt: lastTimerSnapshotAt)
+        if let data = try? JSONEncoder().encode(replica) {
+            UserDefaults.standard.set(data, forKey: timerStateKey)
+        }
+        timerSyncPending = !timerActions.isEmpty
+    }
+
+    private func receiveActivityTimer(_ json: String) {
+        guard let snapshot = try? JSONDecoder().decode(ActivityTimerSnapshot.self, from: Data(json.utf8)) else { return }
+        var replica = ActivityTimerReplica(timer: activityTimer, actions: timerActions,
+            lastSnapshotAt: lastTimerSnapshotAt)
+        guard replica.receive(snapshot) else { return }
+        activityTimer = replica.timer
+        timerActions = replica.actions
+        lastTimerSnapshotAt = replica.lastSnapshotAt
+        scheduleTimerCompletion()
+        saveActivityTimer()
+        publishTimerActions(transfer: false)
+    }
+
+    func controlActivityTimer(_ command: String) {
+        guard var timer = activityTimer, timer.completed != true,
+              ["start", "pause", "resume", "stop"].contains(command) else { return }
+        let now = Date().timeIntervalSince1970 * 1000
+        let elapsed = command == "start" ? 0 : timer.elapsedSeconds()
+        let action = ActivityTimerAction(id: UUID().uuidString,
+            baseRevision: timer.revision, activityId: timer.activityId,
+            setId: timer.setId, command: command, at: now, elapsed: elapsed)
+        timerActions.append(action)
+        timer.revision = action.id
+        timer.elapsed = elapsed
+        timer.isRunning = command == "start" || command == "resume"
+        timer.startedAt = timer.isRunning ? now - elapsed * 1000 : nil
+        if command == "stop" { timer.completed = true }
+        activityTimer = timer
+        saveActivityTimer()
+        scheduleTimerCompletion()
+        publishTimerActions(transfer: true)
+    }
+
+    private func publishTimerActions(transfer: Bool) {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        // Keep each connectivity payload below its size limit; later actions
+        // remain persisted and are sent after acknowledgments drain this prefix.
+        let batch = Array(timerActions.prefix(32))
+        let values = batch.compactMap { action in
+            (try? JSONEncoder().encode(action)).flatMap { String(data: $0, encoding: .utf8) }
+        }
+        let update: [String: Any] = ["activityTimerActions": values]
+        var context = WCSession.default.applicationContext
+        context["activityTimerActions"] = values
+        try? WCSession.default.updateApplicationContext(context)
+        if WCSession.default.isReachable {
+            WCSession.default.sendMessage(update, replyHandler: nil)
+        }
+        let signature = batch.map(\.id).joined(separator: ",")
+        if transfer && !values.isEmpty && signature != lastTimerTransferSignature {
+            WCSession.default.transferUserInfo(update)
+            lastTimerTransferSignature = signature
+        }
+    }
+
+    private func scheduleTimerCompletion() {
+        let signature = activityTimer.map {
+            "\($0.revision):\($0.isRunning):\($0.startedAt ?? -1):\($0.duration)"
+        } ?? "none"
+        guard timerCompletionSignature != signature else { return }
+        timerCompletionSignature = signature
+        // A phone expiry snapshot can arrive just before the local deadline
+        // task resumes. Deliver that completed timer's feedback before cancelling.
+        if let previous = scheduledTimerCompletion,
+           previous.deadline <= Date().timeIntervalSince1970,
+           timerCompletionRevision != previous.revision,
+           WKExtension.shared().applicationState == .active {
+            timerCompletionRevision = previous.revision
+            WKInterfaceDevice.current().play(.notification)
+        }
+        scheduledTimerCompletion = nil
+        timerHapticTask?.cancel()
+        let token = UUID().uuidString
+        timerScheduleToken = token
+        let center = UNUserNotificationCenter.current()
+        if let previousID = UserDefaults.standard.string(forKey: timerNotificationKey) {
+            center.removePendingNotificationRequests(withIdentifiers: [previousID])
+            UserDefaults.standard.removeObject(forKey: timerNotificationKey)
+        }
+        guard let timer = activityTimer, timer.isRunning,
+              let origin = timer.startedAt else { return }
+        let delay = (origin + timer.duration * 1000) / 1000 - Date().timeIntervalSince1970
+        guard delay > 0, timerCompletionRevision != timer.revision else { return }
+        let revision = timer.revision
+        scheduledTimerCompletion = (revision, (origin + timer.duration * 1000) / 1000)
+        let notificationID = "rhythm.activityTimer.complete.\(token)"
+        UserDefaults.standard.set(notificationID, forKey: timerNotificationKey)
+        timerHapticTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self,
+                  self.timerScheduleToken == token else { return }
+            self.timerCompletionRevision = revision
+            // Notifications cover standalone timers while watchOS suspends us.
+            if WKExtension.shared().applicationState == .active {
+                center.removePendingNotificationRequests(withIdentifiers: [notificationID])
+                WKInterfaceDevice.current().play(.notification)
+            }
+        }
+        Task { [weak self] in
+            let authorized = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            guard authorized, let self, self.timerScheduleToken == token else { return }
+            let remaining = (origin + timer.duration * 1000) / 1000 - Date().timeIntervalSince1970
+            guard remaining > 0 else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Timer complete"
+            content.body = timer.title
+            content.sound = .default
+            let request = UNNotificationRequest(identifier: notificationID, content: content,
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: remaining, repeats: false))
+            try? await center.add(request)
+            // An old authorization/add continuation must not re-install a timer
+            // cancelled by a pause or a newer snapshot. Each schedule has its own ID.
+            if self.timerScheduleToken != token {
+                center.removePendingNotificationRequests(withIdentifiers: [notificationID])
+            }
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // Foreground completion feedback is delivered by the deadline task once.
+        completionHandler([])
+    }
 
     override init() {
         super.init()
+        UNUserNotificationCenter.current().delegate = self
+        if let data = UserDefaults.standard.data(forKey: timerStateKey) {
+            if let replica = try? JSONDecoder().decode(ActivityTimerReplica.self, from: data) {
+                activityTimer = replica.timer
+                timerActions = replica.actions
+                lastTimerSnapshotAt = replica.lastSnapshotAt
+            } else {
+                // Migration from the first timer cache format.
+                activityTimer = try? JSONDecoder().decode(ActivityTimerState.self, from: data)
+                if let data = UserDefaults.standard.data(forKey: timerActionsKey) {
+                    timerActions = (try? JSONDecoder().decode([ActivityTimerAction].self, from: data)) ?? []
+                }
+            }
+        }
+        timerSyncPending = !timerActions.isEmpty
+        scheduleTimerCompletion()
         if WCSession.isSupported() {
             WCSession.default.delegate = self
             WCSession.default.activate()
@@ -58,7 +283,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
         self.session(session, didReceiveApplicationContext: session.receivedApplicationContext)
-        Task { @MainActor in publishState() }
+        Task { @MainActor in publishState(); publishTimerActions(transfer: false) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
@@ -77,20 +302,26 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        guard let json = applicationContext["rhythmSet"] as? String,
-              let set = try? JSONDecoder().decode(CurrentSet.self, from: Data(json.utf8)) else { return }
-        Task { @MainActor in currentSet = set }
+        Task { @MainActor in
+            if let json = applicationContext["activityTimer"] as? String { receiveActivityTimer(json) }
+            if let json = applicationContext["rhythmSet"] as? String,
+               let set = try? JSONDecoder().decode(CurrentSet.self, from: Data(json.utf8)) {
+                currentSet = set
+            }
+        }
     }
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
-        Task { @MainActor in publishState() }
+        Task { @MainActor in publishState(); publishTimerActions(transfer: false) }
     }
 
     private func publishState() {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
         let state = startedAt == nil ? "idle" : pausedAt == nil ? "running" : "paused"
         let update = ["workoutState": state]
-        try? WCSession.default.updateApplicationContext(update)
+        var context = WCSession.default.applicationContext
+        context["workoutState"] = state
+        try? WCSession.default.updateApplicationContext(context)
         if WCSession.default.isReachable {
             WCSession.default.sendMessage(update, replyHandler: nil)
         }
@@ -351,6 +582,7 @@ struct WorkoutView: View {
         Group {
             if let start = workout.startedAt {
                 TabView {
+                    if workout.activityTimer != nil { ScrollView { activityTimerPage } }
                     if workout.isStrength {
                         ScrollView { currentSetPage }
                     }
@@ -367,6 +599,8 @@ struct WorkoutView: View {
                     }
                 }
                 .tabViewStyle(.page)
+            } else if workout.activityTimer != nil {
+                ScrollView { activityTimerPage }
             } else if workout.saved {
                 ScrollView {
                     VStack(spacing: 8) {
@@ -414,6 +648,39 @@ struct WorkoutView: View {
         .confirmationDialog("End workout?", isPresented: $confirmEnd) {
             Button("End workout", role: .destructive) { Task { await workout.finish() } }
         }
+    }
+
+    private var activityTimerPage: some View {
+        VStack(spacing: 8) {
+            if let timer = workout.activityTimer {
+                Text(timer.title).font(.headline).multilineTextAlignment(.center)
+                Text("Activity timer").font(.caption).foregroundStyle(.secondary)
+                TimelineView(.periodic(from: .now, by: 0.25)) { context in
+                    digits(Int(max(0, timer.duration - timer.elapsedSeconds(at: context.date))))
+                }
+                if timer.completed == true {
+                    Text("Set complete").font(.headline)
+                } else {
+                    if timer.elapsedSeconds() >= timer.duration {
+                        Text("Timer complete").font(.caption)
+                    } else if timer.isRunning {
+                        Button("Pause timer") { workout.controlActivityTimer("pause") }
+                    } else {
+                        Button(timer.elapsed > 0 ? "Resume timer" : "Start timer") {
+                            workout.controlActivityTimer(timer.elapsed > 0 ? "resume" : "start")
+                        }
+                    }
+                    Button("Stop & save") { workout.controlActivityTimer("stop") }
+                        .disabled(!timer.isRunning && timer.elapsed == 0)
+                }
+                if workout.timerSyncPending {
+                    Text("Saved on Watch · waiting to sync").font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 4)
     }
 
     private var currentSetPage: some View {

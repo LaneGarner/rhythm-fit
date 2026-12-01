@@ -63,6 +63,9 @@ public final class WatchWorkoutModule: Module {
       }
       return pending
     }
+    AsyncFunction("exchangeActivityTimer") { (snapshot: String) async -> [String] in
+      await self.companion.exchangeActivityTimer(snapshot)
+    }
     AsyncFunction("control") { (command: String) async throws in
       if await self.companion.sendControl(command) { return }
       guard #available(iOS 17, *), let workout = self.mirrored as? MirroredWorkout else { return }
@@ -171,6 +174,8 @@ private final class MirroredWorkout: NSObject, HKWorkoutSessionDelegate {
 
 private final class SetCompanion: NSObject, WCSessionDelegate {
   private var pendingSet: String?
+  private let activityActionsKey = "Rhythm.activityTimerActions"
+  private var activityActions: [String] = UserDefaults.standard.stringArray(forKey: "Rhythm.activityTimerActions") ?? []
   private var reportedState: String?
   var onUpdate: (() -> Void)?
 
@@ -197,7 +202,9 @@ private final class SetCompanion: NSObject, WCSessionDelegate {
   func exchange(_ snapshot: String) -> String? {
     if WCSession.isSupported(), WCSession.default.activationState == .activated,
        WCSession.default.applicationContext["rhythmSet"] as? String != snapshot {
-      try? WCSession.default.updateApplicationContext(["rhythmSet": snapshot])
+      var context = WCSession.default.applicationContext
+      context["rhythmSet"] = snapshot
+      try? WCSession.default.updateApplicationContext(context)
       if WCSession.default.isReachable {
         WCSession.default.sendMessage(["rhythmSet": snapshot], replyHandler: nil)
       }
@@ -206,10 +213,60 @@ private final class SetCompanion: NSObject, WCSessionDelegate {
     return pendingSet
   }
 
+  @MainActor
+  func exchangeActivityTimer(_ snapshot: String) -> [String] {
+    if let data = snapshot.data(using: .utf8),
+       let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let acknowledged = value["acknowledgedActionIds"] as? [String] {
+      let ids = Set(acknowledged)
+      activityActions.removeAll { json in
+        guard let data = json.data(using: .utf8),
+              let action = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = action["id"] as? String else { return true }
+        return ids.contains(id)
+      }
+      UserDefaults.standard.set(activityActions, forKey: activityActionsKey)
+    }
+    if WCSession.isSupported(), WCSession.default.activationState == .activated {
+      var context = WCSession.default.applicationContext
+      if context["activityTimer"] as? String != snapshot {
+        context["activityTimer"] = snapshot
+        try? WCSession.default.updateApplicationContext(context)
+        if WCSession.default.isReachable {
+          WCSession.default.sendMessage(["activityTimer": snapshot], replyHandler: nil)
+        }
+      }
+    }
+    return activityActions
+  }
+
+  private func receiveActivityActions(_ values: [String]) {
+    var ids = Set(activityActions.compactMap { json -> String? in
+      guard let data = json.data(using: .utf8),
+            let action = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+      return action["id"] as? String
+    })
+    for json in values {
+      guard let data = json.data(using: .utf8),
+            let action = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let id = action["id"] as? String, !ids.contains(id) else { continue }
+      activityActions.append(json)
+      ids.insert(id)
+    }
+    UserDefaults.standard.set(activityActions, forKey: activityActionsKey)
+  }
+
+  func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+    self.session(session, didReceiveMessage: userInfo)
+  }
+
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
     let action = message["setAction"] as? String
     let state = message["workoutState"] as? String
     DispatchQueue.main.async {
+      if let actions = message["activityTimerActions"] as? [String] {
+        self.receiveActivityActions(actions)
+      }
       if let action { self.pendingSet = action }
       if let state { self.reportedState = state }
       self.onUpdate?()

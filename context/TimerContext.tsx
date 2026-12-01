@@ -23,7 +23,7 @@ type ExpoAudioApi = typeof import('expo-audio');
 
 type TimerMode = 'countUp' | 'countDown' | 'emom';
 
-interface TimerState {
+export interface TimerState {
   activityId: string | null;
   activityCountdown?: { setId: string; seconds: number };
   isRest?: boolean;
@@ -55,6 +55,15 @@ interface TimerContextValue {
     activityName: string,
     seconds: number,
     setId?: string
+  ) => void;
+  applyActivityTimer: (
+    activityId: string,
+    activityName: string,
+    setId: string,
+    duration: number,
+    elapsed: number,
+    isRunning: boolean,
+    startedAt: number | null
   ) => void;
   formatTime: (seconds: number) => string;
 }
@@ -754,6 +763,43 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     [scheduleTimerNotification, endLiveActivityImmediate, startLiveActivity]
   );
 
+  const applyActivityTimer = useCallback(
+    (
+      activityId: string,
+      activityName: string,
+      setId: string,
+      duration: number,
+      elapsed: number,
+      isRunning: boolean,
+      startedAt: number | null
+    ) => {
+      const now = Date.now();
+      const running = isRunning && startedAt !== null;
+      const remaining = Math.max(
+        0,
+        duration - (running ? Math.floor((now - startedAt) / 1000) : elapsed)
+      );
+      const next: TimerState = {
+        ...timerRef.current,
+        activityId,
+        activityName,
+        mode: 'countDown',
+        activityCountdown: { setId, seconds: duration },
+        isRest: false,
+        seconds: remaining,
+        isRunning: running && remaining > 0,
+        startedAt: running && remaining > 0 ? startedAt : null,
+        emomCurrentRound: 0,
+      };
+      timerRef.current = next;
+      setTimer(next);
+      if (next.isRunning)
+        scheduleTimerNotification(activityName, now + remaining * 1000);
+      else cancelTimerNotification();
+    },
+    [scheduleTimerNotification, cancelTimerNotification]
+  );
+
   const formatTime = useCallback((seconds: number): string => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
@@ -774,6 +820,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     setEmomRounds,
     startCountdown,
     formatTime,
+    applyActivityTimer,
   };
 
   const latest = useRef(value);
@@ -792,7 +839,9 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
       setEmomRounds: (...args) => latest.current.setEmomRounds(...args),
       startCountdown: (...args) => latest.current.startCountdown(...args),
       formatTime: (...args) => latest.current.formatTime(...args),
-      getTimerState: () => latest.current.timer,
+      applyActivityTimer: (...args) =>
+        latest.current.applyActivityTimer(...args),
+      getTimerState: () => timerRef.current,
     }),
     []
   );

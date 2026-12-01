@@ -18,6 +18,7 @@ import {
   getSupersetActivities,
   getSupersetLabel,
   getSupersetNames,
+  isActivityComplete,
 } from '../utils/supersetUtils';
 import {
   buildExecutionUnits,
@@ -191,6 +192,29 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
       : items.findIndex(item => item.activityIds.includes(activities[0].id));
     return getUpcomingActivities(items, currentIndex, allActivities);
   }, [sessionControls.session, sessionIndex, activities, allActivities]);
+  const previousSessionItem = useRef(sessionControls.current?.id);
+  useEffect(() => {
+    const wasCurrent = previousSessionItem.current === timerId;
+    previousSessionItem.current = sessionControls.current?.id;
+    if (
+      !wasCurrent ||
+      sessionControls.current?.id === timerId ||
+      !activities.length ||
+      !activities.every(isActivityComplete)
+    )
+      return;
+    // A Watch Stop can finish the current item while this screen is open.
+    if (sessionControls.current)
+      navigation.replace(
+        sessionControls.current.route,
+        sessionControls.current.params
+      );
+    else {
+      if (watchState) watchWorkout?.control('end').catch(console.warn);
+      navigation.goBack();
+    }
+  }, [sessionControls.current, timerId, activities, navigation, watchState]);
+
   const moveNext = () => {
     const next = sessionControls.advance(timerId);
     if (next) navigation.replace(next.route, next.params);
