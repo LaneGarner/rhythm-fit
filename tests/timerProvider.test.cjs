@@ -254,3 +254,39 @@ test('Session rests start between activities, including skips, with none at eith
   assert.equal(h.rests.length, 2);
   assert.equal(h.value.session, null);
 });
+
+test('viewing another activity cannot move the Session cursor or claim its rest', async () => {
+  const h = harness('WorkoutSessionContext');
+  await h.settle();
+  h.value.start('2026-11-30', h.items);
+  h.render();
+  assert.equal(h.value.advance('c').id, 'a');
+  h.value.startRest(h.items[2], 30);
+  h.render();
+  assert.equal(h.value.current.id, 'a');
+  assert.equal(h.rests.length, 0);
+  assert.equal(h.value.advance('a').id, 'b');
+});
+
+test('Skip rotates unfinished work to the end and never drops the last activity', async () => {
+  const h = harness('WorkoutSessionContext');
+  await h.settle();
+  h.value.start('2026-11-30', h.items);
+  h.render();
+  assert.equal(h.value.skip().id, 'b');
+  h.render();
+  assert.equal(
+    Array.from(h.value.session.items, item => item.id).join(','),
+    'b,c,a'
+  );
+  assert.equal(h.value.advance('b').id, 'c');
+  h.render();
+  assert.equal(h.value.advance('c').id, 'a');
+  h.render();
+  const count = h.rests.length;
+  assert.equal(h.value.skip().id, 'a');
+  h.render();
+  assert.equal(h.rests.length, count);
+  assert.equal(h.value.session.index, 2);
+  assert.equal(h.value.advance('a'), null);
+});
