@@ -41,17 +41,14 @@ export default function WorkoutExecutionSets({
   const groupLabel = getSupersetLabel(activities.length);
   return (
     <View>
-      {units.length === 0 && (
-        <WorkoutSetSummary completed={completed} total={0} />
-      )}
+      {/* Keep progress in normal flow with the Watch controls. Putting it inside
+          a layout-animated set row makes it lag as the timer header shrinks. */}
+      <WorkoutSetSummary completed={completed} total={units.length} />
       {units.map((unit, position) => (
         <ReAnimated.View
           key={unit.id}
           layout={reduceMotion ? undefined : LinearTransition.duration(150)}
         >
-          {position === 0 && (
-            <WorkoutSetSummary completed={completed} total={units.length} />
-          )}
           {position === firstCompleted && (
             <CompletedDivider count={completed} />
           )}
