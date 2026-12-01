@@ -40,6 +40,7 @@ import DurationPickerModal from './DurationPickerModal';
 import NumericWheelModal from './NumericWheelModal';
 import PlateCalculatorModal from './PlateCalculatorModal';
 import PlateIcon from './PlateIcon';
+import { ProgressionSection } from './ProgressionSection';
 import RecurringActivityModal from './RecurringActivityModal';
 import { secondsToTimeString } from '../utils/timeFormat';
 
@@ -525,36 +526,6 @@ function ActivityForm(
               </View>
             </View>
           )}
-          {/* Notes */}
-          <View>
-            <Text
-              className={`text-lg font-semibold mb-2 ${
-                isDark ? 'text-white' : 'text-gray-900'
-              }`}
-            >
-              Notes
-            </Text>
-            <TextInput
-              ref={notesInputRef}
-              value={notes}
-              onChangeText={setNotes}
-              placeholder="Optional notes about this activity"
-              placeholderTextColor={colors.textSecondary}
-              multiline
-              numberOfLines={3}
-              className="px-4 py-3 border rounded-lg text-base"
-              style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.text }}
-              textAlignVertical="top"
-              returnKeyType="done"
-              onSubmitEditing={() => Keyboard.dismiss()}
-              onFocus={() => {
-                setTimeout(() => {
-                  scrollToInput(notesInputRef);
-                }, 100);
-              }}
-            />
-          </View>
-
           {/* Date Selection */}
           {!hideDate && (
             <View>
@@ -977,6 +948,46 @@ function ActivityForm(
                 No sets added yet. Tap "Add Set" to get started.
               </Text>
             )}
+          </View>
+
+          {mode === 'edit' && initialActivity && (
+            <ProgressionSection
+              activity={{
+                id: initialActivity.id,
+                name: activityName,
+                date: dayjs(selectedDate).format('YYYY-MM-DD'),
+              }}
+            />
+          )}
+
+          {/* Notes */}
+          <View>
+            <Text
+              className={`text-lg font-semibold mb-2 ${
+                isDark ? 'text-white' : 'text-gray-900'
+              }`}
+            >
+              Notes
+            </Text>
+            <TextInput
+              ref={notesInputRef}
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Optional notes about this activity"
+              placeholderTextColor={colors.textSecondary}
+              multiline
+              numberOfLines={3}
+              className="px-4 py-3 border rounded-lg text-base"
+              style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.text }}
+              textAlignVertical="top"
+              returnKeyType="done"
+              onSubmitEditing={() => Keyboard.dismiss()}
+              onFocus={() => {
+                setTimeout(() => {
+                  scrollToInput(notesInputRef);
+                }, 100);
+              }}
+            />
           </View>
 
           {/* Recurring Options */}
