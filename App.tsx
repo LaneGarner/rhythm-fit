@@ -19,6 +19,7 @@ import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import { WeekProvider } from './WeekContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WorkoutSessionProvider } from './context/WorkoutSessionContext';
+import WatchActivityTimerSync from './context/WatchActivityTimerSync';
 import { TimerProvider } from './context/TimerContext';
 import { PreferencesProvider } from './context/PreferencesContext';
 import { CoachProfileProvider } from './context/CoachProfileContext';
@@ -234,10 +235,12 @@ function AppInitializer() {
   }
 
   return (
-    <AppContent
-      navigationRef={navigationRef}
-      shouldShowTutorial={shouldShowTutorial}
-    />
+    <WatchActivityTimerSync>
+      <AppContent
+        navigationRef={navigationRef}
+        shouldShowTutorial={shouldShowTutorial}
+      />
+    </WatchActivityTimerSync>
   );
 }
 

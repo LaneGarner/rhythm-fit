@@ -42,11 +42,11 @@ export default function StickyCompactTimer({
     formatTime,
   } = useTimer();
 
-  const isTimerOwner = timer.activityId === activityId;
-  const isTimerRunning = isTimerOwner && timer.isRunning;
-  const timerSeconds = isTimerOwner ? timer.seconds : 0;
+  const hasTimer = timer.activityId !== null;
+  const isTimerRunning = hasTimer && timer.isRunning;
+  const timerSeconds = hasTimer ? timer.seconds : 0;
   const isPaused =
-    isTimerOwner &&
+    hasTimer &&
     !timer.isRunning &&
     ((timer.mode === 'countUp' && timerSeconds > 0) ||
       (timer.mode === 'countDown' &&
@@ -78,16 +78,19 @@ export default function StickyCompactTimer({
         });
 
   const handleStart = () => {
-    if (isTimerOwner && timer.activityCountdown) {
+    if (hasTimer && timer.activityCountdown) {
       startCountdown(
-        activityId,
+        timer.activityId!,
         timer.activityName,
         timer.activityCountdown.seconds,
         timer.activityCountdown.setId
       );
       return;
     }
-    const success = startTimer(activityId, activityName);
+    const success = startTimer(
+      timer.activityId ?? activityId,
+      timer.activityId ? timer.activityName : activityName
+    );
     if (!success) {
       Alert.alert(
         'Timer Already Running',
@@ -116,7 +119,7 @@ export default function StickyCompactTimer({
         gap: 4,
       }}
     >
-      {isTimerOwner && (timer.activityCountdown || timer.isRest) && (
+      {hasTimer && (timer.activityCountdown || timer.isRest) && (
         <Text
           style={{
             color: colors.textSecondary,
@@ -134,7 +137,7 @@ export default function StickyCompactTimer({
           animatedSize={digitsSize}
           compact
           value={formatTime(
-            isTimerOwner
+            hasTimer
               ? timerSeconds
               : timer.mode === 'countDown'
                 ? timer.targetSeconds
@@ -143,21 +146,19 @@ export default function StickyCompactTimer({
                   : 0
           )}
         />
-        {timer.mode === 'emom' &&
-          isTimerOwner &&
-          timer.emomCurrentRound > 0 && (
-            <Text
-              style={{
-                fontSize: 12,
-                fontWeight: '600',
-                color: colors.textSecondary,
-                marginLeft: 8,
-              }}
-              accessibilityLabel={`Round ${timer.emomCurrentRound} of ${timer.emomTotalRounds}`}
-            >
-              R{timer.emomCurrentRound}/{timer.emomTotalRounds}
-            </Text>
-          )}
+        {timer.mode === 'emom' && hasTimer && timer.emomCurrentRound > 0 && (
+          <Text
+            style={{
+              fontSize: 12,
+              fontWeight: '600',
+              color: colors.textSecondary,
+              marginLeft: 8,
+            }}
+            accessibilityLabel={`Round ${timer.emomCurrentRound} of ${timer.emomTotalRounds}`}
+          >
+            R{timer.emomCurrentRound}/{timer.emomTotalRounds}
+          </Text>
+        )}
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {!isTimerRunning ? (
@@ -215,11 +216,11 @@ export default function StickyCompactTimer({
         )}
         <TouchableOpacity
           onPress={onSkipRest ?? resetTimer}
-          disabled={!isTimerOwner}
+          disabled={!hasTimer}
           style={{
             backgroundColor,
             borderWidth: 2,
-            borderColor: isTimerOwner ? colors.error.foreground : colors.border,
+            borderColor: hasTimer ? colors.error.foreground : colors.border,
             width: actionButtonWidth,
             alignItems: 'center',
             paddingVertical: 6,
@@ -227,11 +228,11 @@ export default function StickyCompactTimer({
           }}
           accessibilityRole="button"
           accessibilityLabel={onSkipRest ? 'Skip rest' : 'Reset timer'}
-          accessibilityState={{ disabled: !isTimerOwner }}
+          accessibilityState={{ disabled: !hasTimer }}
         >
           <Text
             style={{
-              color: isTimerOwner ? colors.error.foreground : colors.textSecondary,
+              color: hasTimer ? colors.error.foreground : colors.textSecondary,
               fontWeight: '600',
               fontSize: 13,
             }}

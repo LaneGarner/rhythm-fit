@@ -10,6 +10,7 @@ import React, {
 import { Alert, AppState, AppStateStatus, Vibration } from 'react-native';
 import type { AudioPlayer } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
+import { projectTimer } from '../utils/timerClock';
 import { rogueTimer } from '../modules/rogue-timer';
 import { usePreferences } from './PreferencesContext';
 import {
@@ -22,7 +23,7 @@ type ExpoAudioApi = typeof import('expo-audio');
 
 type TimerMode = 'countUp' | 'countDown' | 'emom';
 
-interface TimerState {
+export interface TimerState {
   activityId: string | null;
   activityCountdown?: { setId: string; seconds: number };
   isRest?: boolean;
@@ -54,6 +55,15 @@ interface TimerContextValue {
     activityName: string,
     seconds: number,
     setId?: string
+  ) => void;
+  applyActivityTimer: (
+    activityId: string,
+    activityName: string,
+    setId: string,
+    duration: number,
+    elapsed: number,
+    isRunning: boolean,
+    startedAt: number | null
   ) => void;
   formatTime: (seconds: number) => string;
 }
@@ -331,199 +341,59 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
   }, [getTimerAudioPlayer]);
 
-  // Handle app state changes (background/foreground)
+  const timerRef = useRef(timer);
+  timerRef.current = timer;
+
+  // Recompute from the deadline, never from the number of JS ticks delivered.
+  // Keep the heartbeat alive across background and navigation transitions.
   useEffect(() => {
-    const subscription = AppState.addEventListener(
-      'change',
-      (nextAppState: AppStateStatus) => {
-        if (
-          appStateRef.current.match(/inactive|background/) &&
-          nextAppState === 'active'
-        ) {
-          // App has come to foreground
-          if (timer.isRunning && timer.startedAt) {
-            const now = Date.now();
-            const elapsed = Math.floor((now - timer.startedAt) / 1000);
-
-            if (timer.mode === 'countUp') {
-              setTimer(prev => ({ ...prev, seconds: elapsed }));
-            } else if (timer.mode === 'emom') {
-              // EMOM: figure out how many rounds elapsed and land at the
-              // correct round/remaining-seconds. Skip firing intermediate
-              // dings that were missed while backgrounded.
-              const intervalLen = timer.emomIntervalSeconds || 1;
-              const roundsAdvanced = Math.floor(elapsed / intervalLen);
-              const intervalElapsed = elapsed % intervalLen;
-              const newRound = timer.emomCurrentRound + roundsAdvanced;
-
-              if (newRound > timer.emomTotalRounds) {
-                // All rounds finished while backgrounded
-                playCompletionFeedback();
-                cancelTimerNotification();
-                endLiveActivity();
-                setTimer(prev => ({
-                  ...prev,
-                  seconds: 0,
-                  isRunning: false,
-                  startedAt: null,
-                  emomCurrentRound: 0,
-                }));
-              } else {
-                const newStartedAt = now - intervalElapsed * 1000;
-                setTimer(prev => ({
-                  ...prev,
-                  seconds: intervalLen - intervalElapsed,
-                  emomCurrentRound: newRound,
-                  startedAt: newStartedAt,
-                }));
-                updateLiveActivity(
-                  'emom',
-                  newStartedAt,
-                  newStartedAt + intervalLen * 1000,
-                  false,
-                  {
-                    emomCurrentRound: newRound,
-                    emomTotalRounds: timer.emomTotalRounds,
-                  }
-                );
-              }
-            } else {
-              // Countdown mode
-              const remaining =
-                (timer.activityCountdown?.seconds ?? timer.targetSeconds) -
-                elapsed;
-              if (remaining <= 0) {
-                // Timer finished while in background
-                playCompletionFeedback();
-                cancelTimerNotification();
-                endLiveActivity();
-                setTimer(prev => ({
-                  ...prev,
-                  seconds: 0,
-                  isRunning: false,
-                  startedAt: null,
-                }));
-              } else {
-                setTimer(prev => ({ ...prev, seconds: remaining }));
-              }
-            }
+    const tick = () => {
+      const previous = timerRef.current;
+      const next = projectTimer(previous, Date.now());
+      if (next === previous) return;
+      timerRef.current = next;
+      setTimer(next);
+      if (previous.isRunning && !next.isRunning) {
+        playCompletionFeedback();
+        cancelTimerNotification();
+        endLiveActivity();
+      } else if (
+        next.mode === 'emom' &&
+        next.emomCurrentRound !== previous.emomCurrentRound
+      ) {
+        if (appStateRef.current === 'active') playCompletionFeedback();
+        updateLiveActivity(
+          'emom',
+          next.startedAt!,
+          next.startedAt! + next.emomIntervalSeconds * 1000,
+          false,
+          {
+            emomCurrentRound: next.emomCurrentRound,
+            emomTotalRounds: next.emomTotalRounds,
           }
-        }
-        appStateRef.current = nextAppState;
+        );
       }
-    );
-
-    return () => subscription.remove();
+    };
+    if (timer.isRunning)
+      intervalRef.current = setInterval(() => {
+        if (appStateRef.current === 'active') tick();
+      }, 250);
+    const subscription = AppState.addEventListener('change', nextState => {
+      appStateRef.current = nextState;
+      if (nextState === 'active') tick();
+    });
+    return () => {
+      subscription.remove();
+      if (intervalRef.current) clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    };
   }, [
     timer.isRunning,
-    timer.startedAt,
-    timer.mode,
-    timer.targetSeconds,
-    timer.activityCountdown,
-    timer.emomIntervalSeconds,
-    timer.emomTotalRounds,
-    timer.emomCurrentRound,
     playCompletionFeedback,
     cancelTimerNotification,
     endLiveActivity,
     updateLiveActivity,
   ]);
-
-  // Manage the interval for foreground counting
-  useEffect(() => {
-    if (timer.isRunning && appStateRef.current === 'active') {
-      intervalRef.current = setInterval(
-        () => {
-          setTimer(prev => {
-            if (prev.mode === 'countUp') {
-              if (prev.startedAt === null) return prev;
-              const seconds = Math.max(
-                0,
-                Math.floor((Date.now() - prev.startedAt) / 1000)
-              );
-              return seconds === prev.seconds ? prev : { ...prev, seconds };
-            } else if (prev.mode === 'emom') {
-              if (prev.seconds <= 1) {
-                const isLastRound =
-                  prev.emomCurrentRound >= prev.emomTotalRounds;
-                if (isLastRound) {
-                  playCompletionFeedback();
-                  cancelTimerNotification();
-                  endLiveActivity();
-                  return {
-                    ...prev,
-                    seconds: 0,
-                    isRunning: false,
-                    startedAt: null,
-                    emomCurrentRound: 0,
-                  };
-                }
-                // Advance to next round — one-shot ding only
-                playCompletionFeedback();
-                const nextStartedAt = Date.now();
-                const nextRound = prev.emomCurrentRound + 1;
-                updateLiveActivity(
-                  'emom',
-                  nextStartedAt,
-                  nextStartedAt + prev.emomIntervalSeconds * 1000,
-                  false,
-                  {
-                    emomCurrentRound: nextRound,
-                    emomTotalRounds: prev.emomTotalRounds,
-                  }
-                );
-                return {
-                  ...prev,
-                  seconds: prev.emomIntervalSeconds,
-                  emomCurrentRound: nextRound,
-                  startedAt: nextStartedAt,
-                };
-              }
-              return { ...prev, seconds: prev.seconds - 1 };
-            } else {
-              // Countdown mode
-              const remaining =
-                prev.startedAt === null
-                  ? Math.max(0, prev.seconds - 1)
-                  : Math.max(
-                      0,
-                      (prev.activityCountdown?.seconds ?? prev.targetSeconds) -
-                        Math.floor((Date.now() - prev.startedAt) / 1000)
-                    );
-              if (remaining === 0) {
-                // Timer finished
-                playCompletionFeedback();
-                cancelTimerNotification();
-                endLiveActivity();
-                return {
-                  ...prev,
-                  seconds: 0,
-                  isRunning: false,
-                  startedAt: null,
-                };
-              }
-              return remaining === prev.seconds
-                ? prev
-                : { ...prev, seconds: remaining };
-            }
-          });
-        },
-        timer.mode === 'emom' ? 1000 : 50
-      );
-    } else {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    }
-
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    };
-  }, [timer.isRunning, timer.mode]);
 
   const initialSecondsForMode = (prev: TimerState): number => {
     if (prev.mode === 'countDown') return prev.targetSeconds;
@@ -893,6 +763,43 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     [scheduleTimerNotification, endLiveActivityImmediate, startLiveActivity]
   );
 
+  const applyActivityTimer = useCallback(
+    (
+      activityId: string,
+      activityName: string,
+      setId: string,
+      duration: number,
+      elapsed: number,
+      isRunning: boolean,
+      startedAt: number | null
+    ) => {
+      const now = Date.now();
+      const running = isRunning && startedAt !== null;
+      const remaining = Math.max(
+        0,
+        duration - (running ? Math.floor((now - startedAt) / 1000) : elapsed)
+      );
+      const next: TimerState = {
+        ...timerRef.current,
+        activityId,
+        activityName,
+        mode: 'countDown',
+        activityCountdown: { setId, seconds: duration },
+        isRest: false,
+        seconds: remaining,
+        isRunning: running && remaining > 0,
+        startedAt: running && remaining > 0 ? startedAt : null,
+        emomCurrentRound: 0,
+      };
+      timerRef.current = next;
+      setTimer(next);
+      if (next.isRunning)
+        scheduleTimerNotification(activityName, now + remaining * 1000);
+      else cancelTimerNotification();
+    },
+    [scheduleTimerNotification, cancelTimerNotification]
+  );
+
   const formatTime = useCallback((seconds: number): string => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
@@ -913,6 +820,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     setEmomRounds,
     startCountdown,
     formatTime,
+    applyActivityTimer,
   };
 
   const latest = useRef(value);
@@ -931,7 +839,9 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
       setEmomRounds: (...args) => latest.current.setEmomRounds(...args),
       startCountdown: (...args) => latest.current.startCountdown(...args),
       formatTime: (...args) => latest.current.formatTime(...args),
-      getTimerState: () => latest.current.timer,
+      applyActivityTimer: (...args) =>
+        latest.current.applyActivityTimer(...args),
+      getTimerState: () => timerRef.current,
     }),
     []
   );

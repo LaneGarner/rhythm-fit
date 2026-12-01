@@ -31,14 +31,14 @@ export default function CollapsibleTimer({
     setEmomInterval,
     setEmomRounds,
   } = useTimer();
-  const isTimerOwner = timer.activityId === activityId;
+  const hasTimer = timer.activityId !== null;
   const [editingDuration, setEditingDuration] = useState(false);
   const isEmom = timer.mode === 'emom';
   const duration = isEmom ? timer.emomIntervalSeconds : timer.targetSeconds;
   const durationLabel = isEmom ? 'EMOM interval' : 'Countdown duration';
   const showDuration =
     isEmom ||
-    (timer.mode === 'countDown' && !(isTimerOwner && timer.activityCountdown));
+    (timer.mode === 'countDown' && !(hasTimer && timer.activityCountdown));
 
   return (
     <View className="px-4 pt-2 pb-1">
@@ -64,10 +64,7 @@ export default function CollapsibleTimer({
           <Text
             className="font-semibold"
             style={{
-              color:
-                timer.mode === 'countUp'
-                  ? '#fff'
-                  : colors.textSecondary,
+              color: timer.mode === 'countUp' ? '#fff' : colors.textSecondary,
             }}
           >
             Count Up
@@ -93,10 +90,7 @@ export default function CollapsibleTimer({
           <Text
             className="font-semibold"
             style={{
-              color:
-                timer.mode === 'countDown'
-                  ? '#fff'
-                  : colors.textSecondary,
+              color: timer.mode === 'countDown' ? '#fff' : colors.textSecondary,
             }}
           >
             Count Down
@@ -122,10 +116,7 @@ export default function CollapsibleTimer({
           <Text
             className="font-semibold"
             style={{
-              color:
-                timer.mode === 'emom'
-                  ? '#fff'
-                  : colors.textSecondary,
+              color: timer.mode === 'emom' ? '#fff' : colors.textSecondary,
             }}
           >
             EMOM
@@ -212,7 +203,7 @@ export default function CollapsibleTimer({
       )}
 
       {/* Round indicator (EMOM while running/paused) */}
-      {timer.mode === 'emom' && isTimerOwner && timer.emomCurrentRound > 0 && (
+      {timer.mode === 'emom' && hasTimer && timer.emomCurrentRound > 0 && (
         <Text
           className="text-center text-base font-semibold mb-1"
           style={{ color: colors.textSecondary }}
@@ -223,12 +214,12 @@ export default function CollapsibleTimer({
       )}
 
       {/* Show notice if timer is running on another activity */}
-      {timer.isRunning && !isTimerOwner && (
+      {hasTimer && timer.activityId !== activityId && (
         <Text
           className="text-sm text-center mb-3"
           style={{ color: colors.warning.foreground }}
         >
-          Timer running on: {timer.activityName}
+          Shared timer: {timer.activityName}
         </Text>
       )}
 

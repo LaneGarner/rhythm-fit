@@ -18,6 +18,7 @@ import {
   getSupersetActivities,
   getSupersetLabel,
   getSupersetNames,
+  isActivityComplete,
 } from '../utils/supersetUtils';
 import {
   buildExecutionUnits,
@@ -76,7 +77,7 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
     sessionIndex >= 0
       ? sessionControls.session?.items[sessionIndex]
       : undefined;
-  const inSession = Boolean(sessionItem);
+  const inSession = sessionControls.current?.id === timerId;
   const [watchState, setWatchState] = useState<'running' | 'paused' | null>(
     null
   );
@@ -183,16 +184,37 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
     (!plannedType || plannedType !== previousType);
   const upcoming = useMemo(() => {
     if (!activities.length) return [];
-    const items =
-      sessionControls.session && sessionIndex >= 0
-        ? sessionControls.session.items
-        : buildSessionItems(allActivities, activities[0].date, true);
-    const currentIndex =
-      sessionIndex >= 0
-        ? sessionIndex
-        : items.findIndex(item => item.activityIds.includes(activities[0].id));
+    const items = sessionControls.session
+      ? sessionControls.session.items
+      : buildSessionItems(allActivities, activities[0].date, true);
+    const currentIndex = sessionControls.session
+      ? sessionControls.session.index
+      : items.findIndex(item => item.activityIds.includes(activities[0].id));
     return getUpcomingActivities(items, currentIndex, allActivities);
   }, [sessionControls.session, sessionIndex, activities, allActivities]);
+  const previousSessionItem = useRef(sessionControls.current?.id);
+  useEffect(() => {
+    const wasCurrent = previousSessionItem.current === timerId;
+    previousSessionItem.current = sessionControls.current?.id;
+    if (
+      !wasCurrent ||
+      sessionControls.current?.id === timerId ||
+      !activities.length ||
+      !activities.every(isActivityComplete)
+    )
+      return;
+    // A Watch Stop can finish the current item while this screen is open.
+    if (sessionControls.current)
+      navigation.replace(
+        sessionControls.current.route,
+        sessionControls.current.params
+      );
+    else {
+      if (watchState) watchWorkout?.control('end').catch(console.warn);
+      navigation.goBack();
+    }
+  }, [sessionControls.current, timerId, activities, navigation, watchState]);
+
   const moveNext = () => {
     const next = sessionControls.advance(timerId);
     if (next) navigation.replace(next.route, next.params);
@@ -419,46 +441,50 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
             ? sessionControls.skipRest
             : undefined
         }
-        sessionBanner={inSession && sessionControls.session && (
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 16,
-              minHeight: 48,
-              paddingHorizontal: 16,
-              backgroundColor: colors.warning.mutedBackground,
-            }}
-          >
-            <Text style={{ flex: 1, color: colors.text }}>
-              <Text style={{ fontWeight: '700' }}>
-                Session active
-              </Text>
-              {'\u2002\u2009'}
-              {sessionIndex + 1} of {sessionControls.session.items.length}
-            </Text>
-            <TouchableOpacity
-              accessibilityRole="button"
-              onPress={() => {
-                if (!moveNext()) navigation.goBack();
+        sessionBanner={
+          inSession &&
+          sessionControls.session && (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 16,
+                minHeight: 48,
+                paddingHorizontal: 16,
+                backgroundColor: colors.warning.mutedBackground,
               }}
-              style={{ paddingVertical: 8 }}
             >
-              <Text style={{ color: colors.text }}>
-                Skip {grouped ? 'group' : 'activity'}
+              <Text style={{ flex: 1, color: colors.text }}>
+                <Text style={{ fontWeight: '700' }}>Session active</Text>
+                {'\u2002\u2009'}
+                {sessionIndex + 1} of {sessionControls.session.items.length}
               </Text>
-            </TouchableOpacity>
-          </View>
-        )}
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => {
+                  const next = sessionControls.skip();
+                  if (next && next.id !== timerId)
+                    navigation.replace(next.route, next.params);
+                }}
+                style={{ paddingVertical: 8 }}
+              >
+                <Text style={{ color: colors.text }}>
+                  Skip {grouped ? 'group' : 'activity'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )
+        }
         notes={notes}
         progression={
           <View
             style={{
               gap: 8,
               // Account for the last set card's 12 pt bottom margin.
-              marginTop: !notes && activities.some(activity => activity.sets?.length)
-                ? -8
-                : 4,
+              marginTop:
+                !notes && activities.some(activity => activity.sets?.length)
+                  ? -8
+                  : 4,
             }}
           >
             {activities.map(activity => (
@@ -480,7 +506,10 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
                   gap: 6,
                 }}
               >
-                <Text accessibilityRole="header" style={{ color: colors.textSecondary }}>
+                <Text
+                  accessibilityRole="header"
+                  style={{ color: colors.textSecondary }}
+                >
                   Up next
                 </Text>
                 {upcoming.map(activity => {
@@ -491,7 +520,9 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
                         {activity.name}
                       </Text>
                       {!!summary && (
-                        <Text style={{ color: colors.textSecondary }}>{summary}</Text>
+                        <Text style={{ color: colors.textSecondary }}>
+                          {summary}
+                        </Text>
                       )}
                     </View>
                   );

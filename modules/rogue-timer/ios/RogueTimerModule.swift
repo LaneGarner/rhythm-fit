@@ -56,8 +56,27 @@ private final class RogueTimerRemote: NSObject, CBCentralManagerDelegate, CBPeri
   private var generation = 0
   private var awaitingResponse = false
   private var readyToWrite = true
+  private var retry: DispatchWorkItem?
+  private var writeSequence = 0
+  private var connectionAttempt = 0
+
+  private var wantsConnection: Bool {
+    countUp || (deadline ?? 0) > Date().timeIntervalSince1970 * 1000
+  }
+
+  private func retryConnection() {
+    retry?.cancel()
+    guard wantsConnection else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.wantsConnection, let central = self.central else { return }
+      self.centralManagerDidUpdateState(central)
+    }
+    retry = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+  }
 
   func setWorkoutTimer(_ deadline: Double?, countUp: Bool, countUpRequest: Double? = nil, paused: Bool = false) {
+    retry?.cancel()
     generation += 1
     self.deadline = deadline
     self.countUp = countUp
@@ -90,7 +109,7 @@ private final class RogueTimerRemote: NSObject, CBCentralManagerDelegate, CBPeri
       disconnect()
       return
     }
-    guard countUp || deadline != nil, timer == nil, !scanning else { return }
+    guard wantsConnection, timer == nil, !scanning else { return }
     scanning = true
     let request = generation
     central.scanForPeripherals(withServices: nil)
@@ -100,12 +119,15 @@ private final class RogueTimerRemote: NSObject, CBCentralManagerDelegate, CBPeri
       central.stopScan()
       if let saved = UserDefaults.standard.string(forKey: self.savedKey) {
         self.selectTimer(saved)
+        if self.timer == nil { self.retryConnection() }
       } else if self.candidates.count == 1, let only = self.candidates.first {
         self.selectTimer(only.identifier.uuidString)
       } else if self.candidates.count > 1 {
         self.onChoices?(self.candidates.map {
           ["id": $0.identifier.uuidString, "name": $0.name ?? "Workout timer"]
         })
+      } else {
+        self.retryConnection()
       }
     }
   }
@@ -124,10 +146,11 @@ private final class RogueTimerRemote: NSObject, CBCentralManagerDelegate, CBPeri
           let selected = candidates.first(where: { $0.identifier.uuidString == id }) else { return }
     candidates.removeAll()
     timer = selected
+    connectionAttempt += 1
+    let attempt = connectionAttempt
     central.connect(selected)
-    let request = generation
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-      guard let self, self.generation == request, self.timer === selected, self.command == nil else { return }
+      guard let self, self.connectionAttempt == attempt, self.timer === selected, self.command == nil else { return }
       self.disconnect()
     }
   }
@@ -228,6 +251,12 @@ private final class RogueTimerRemote: NSObject, CBCentralManagerDelegate, CBPeri
       }
     }
     awaitingResponse = true
+    writeSequence += 1
+    let sequence = writeSequence
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+      guard let self, self.writeSequence == sequence, self.awaitingResponse else { return }
+      self.disconnect()
+    }
     timer.writeValue(Data([0x55, 0xaa, 0x01, key]), for: command, type: .withResponse)
   }
 
@@ -262,6 +291,7 @@ private final class RogueTimerRemote: NSObject, CBCentralManagerDelegate, CBPeri
   }
 
   private func disconnect() {
+    connectionAttempt += 1
     central?.stopScan()
     scanning = false
     candidates.removeAll()
@@ -274,5 +304,6 @@ private final class RogueTimerRemote: NSObject, CBCentralManagerDelegate, CBPeri
     keys.removeAll()
     awaitingResponse = false
     readyToWrite = true
+    retryConnection()
   }
 }

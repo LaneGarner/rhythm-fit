@@ -1,6 +1,7 @@
 import { Picker } from '@react-native-picker/picker';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Text, TouchableOpacity, View } from 'react-native';
+import { buildWheelValues } from '../utils/weightIncrement';
 import { useTheme } from '../theme/ThemeContext';
 
 interface NumericWheelModalProps {
@@ -11,7 +12,7 @@ interface NumericWheelModalProps {
   max: number;
   step: number;
   unit?: string;
-  stepOptions?: number[];
+  preserveValue?: boolean;
   onConfirm: (value: number | undefined) => void;
   onCancel: () => void;
 }
@@ -26,41 +27,36 @@ export default function NumericWheelModal({
   max,
   step,
   unit,
-  stepOptions,
+  preserveValue = false,
   onConfirm,
   onCancel,
 }: NumericWheelModalProps) {
   const { colorScheme, colors } = useTheme();
   const isDark = colorScheme === 'dark';
   const [tempValue, setTempValue] = useState(min);
-  const [selectedStep, setSelectedStep] = useState(step);
 
-  const values = useMemo(() => {
-    const count = Math.floor((max - min) / selectedStep) + 1;
-    return Array.from({ length: count }, (_, index) =>
-      round2(min + index * selectedStep)
-    );
-  }, [max, min, selectedStep]);
+  const values = useMemo(
+    () =>
+      buildWheelValues(min, max, step, preserveValue ? (value ?? min) : min),
+    [max, min, step, preserveValue, value]
+  );
 
   useEffect(() => {
     if (!visible) return;
-    setSelectedStep(step);
     const fallback = value ?? min;
     const nearest = Math.round((fallback - min) / step) * step + min;
     const clamped = Math.min(max, Math.max(min, nearest));
-    setTempValue(round2(clamped));
-  }, [max, min, step, value, visible]);
-
-  const handleStepChange = (nextStep: number) => {
-    setSelectedStep(nextStep);
-    setTempValue(prev => {
-      const nearest = Math.round((prev - min) / nextStep) * nextStep + min;
-      return round2(Math.min(max, Math.max(min, nearest)));
-    });
-  };
+    setTempValue(preserveValue ? fallback : round2(clamped));
+  }, [max, min, step, value, visible, preserveValue]);
 
   const handleDone = () => {
-    onConfirm(tempValue > 0 ? tempValue : undefined);
+    onConfirm(
+      preserveValue && tempValue === value
+        ? value
+        : tempValue > 0
+          ? tempValue
+          : undefined
+    );
   };
 
   return (
@@ -88,7 +84,11 @@ export default function NumericWheelModal({
             className={`p-4 border-b ${isDark ? 'border-gray-700' : 'border-gray-200'}`}
           >
             <View className="flex-row justify-between items-center">
-              <TouchableOpacity onPress={onCancel}>
+              <TouchableOpacity
+                onPress={onCancel}
+                accessibilityRole="button"
+                style={{ minHeight: 44, justifyContent: 'center' }}
+              >
                 <Text
                   className="text-lg"
                   style={{ color: colors.primary.foreground }}
@@ -101,7 +101,11 @@ export default function NumericWheelModal({
               >
                 {title}
               </Text>
-              <TouchableOpacity onPress={handleDone}>
+              <TouchableOpacity
+                onPress={handleDone}
+                accessibilityRole="button"
+                style={{ minHeight: 44, justifyContent: 'center' }}
+              >
                 <Text
                   className="text-lg font-semibold"
                   style={{ color: colors.primary.foreground }}
@@ -112,59 +116,12 @@ export default function NumericWheelModal({
             </View>
           </View>
 
-          {stepOptions && stepOptions.length > 1 && (
-            <View
-              className={`flex-row items-center justify-center p-3 border-b ${isDark ? 'border-gray-700' : 'border-gray-200'}`}
-              style={{ gap: 8 }}
-            >
-              <Text
-                style={{
-                  color: colors.textSecondary,
-                  fontSize: 14,
-                  marginRight: 4,
-                }}
-              >
-                Increment
-              </Text>
-              {stepOptions.map(opt => {
-                const active = selectedStep === opt;
-                const activeBackground = isDark
-                  ? colors.inputBackground
-                  : colors.primary.main;
-                const activeText = isDark ? colors.text : colors.textInverse;
-                return (
-                  <TouchableOpacity
-                    key={opt}
-                    onPress={() => handleStepChange(opt)}
-                    style={{
-                      paddingHorizontal: 14,
-                      paddingVertical: 6,
-                      borderRadius: 8,
-                      backgroundColor: active
-                        ? activeBackground
-                        : colors.backgroundTertiary,
-                    }}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={`Increment of ${opt}`}
-                  >
-                    <Text
-                      style={{
-                        color: active ? activeText : colors.textSecondary,
-                        fontWeight: '600',
-                        fontSize: 15,
-                      }}
-                    >
-                      {opt}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-
           <View style={{ alignItems: 'center', paddingVertical: 12 }}>
             <Picker
+              accessibilityLabel={`${title}, increment ${step}${unit ? ` ${unit}` : ''}`}
+              accessibilityValue={{
+                text: `${tempValue}${unit ? ` ${unit}` : ''}`,
+              }}
               selectedValue={tempValue}
               onValueChange={setTempValue}
               style={{ width: 180, height: 200 }}

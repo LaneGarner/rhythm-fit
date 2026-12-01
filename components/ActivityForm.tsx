@@ -26,6 +26,7 @@ import {
 import { getActivityTypes } from '../services/activityTypeService';
 import { useAuth } from '../context/AuthContext';
 import { addToLibrary } from '../services/libraryService';
+import { usePreferences } from '../context/PreferencesContext';
 import { useTheme } from '../theme/ThemeContext';
 import {
   Activity,
@@ -40,6 +41,7 @@ import DurationPickerModal from './DurationPickerModal';
 import NumericWheelModal from './NumericWheelModal';
 import PlateCalculatorModal from './PlateCalculatorModal';
 import PlateIcon from './PlateIcon';
+import { ProgressionSection } from './ProgressionSection';
 import RecurringActivityModal from './RecurringActivityModal';
 import { secondsToTimeString } from '../utils/timeFormat';
 
@@ -88,6 +90,7 @@ function ActivityForm(
   ref: React.Ref<ActivityFormHandle>
 ) {
   const { colorScheme, colors } = useTheme();
+  const { weightIncrement } = usePreferences();
   const isDark = colorScheme === 'dark';
   const { getAccessToken } = useAuth();
 
@@ -525,36 +528,6 @@ function ActivityForm(
               </View>
             </View>
           )}
-          {/* Notes */}
-          <View>
-            <Text
-              className={`text-lg font-semibold mb-2 ${
-                isDark ? 'text-white' : 'text-gray-900'
-              }`}
-            >
-              Notes
-            </Text>
-            <TextInput
-              ref={notesInputRef}
-              value={notes}
-              onChangeText={setNotes}
-              placeholder="Optional notes about this activity"
-              placeholderTextColor={colors.textSecondary}
-              multiline
-              numberOfLines={3}
-              className="px-4 py-3 border rounded-lg text-base"
-              style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.text }}
-              textAlignVertical="top"
-              returnKeyType="done"
-              onSubmitEditing={() => Keyboard.dismiss()}
-              onFocus={() => {
-                setTimeout(() => {
-                  scrollToInput(notesInputRef);
-                }, 100);
-              }}
-            />
-          </View>
-
           {/* Date Selection */}
           {!hideDate && (
             <View>
@@ -979,6 +952,46 @@ function ActivityForm(
             )}
           </View>
 
+          {mode === 'edit' && initialActivity && (
+            <ProgressionSection
+              activity={{
+                id: initialActivity.id,
+                name: activityName,
+                date: dayjs(selectedDate).format('YYYY-MM-DD'),
+              }}
+            />
+          )}
+
+          {/* Notes */}
+          <View>
+            <Text
+              className={`text-lg font-semibold mb-2 ${
+                isDark ? 'text-white' : 'text-gray-900'
+              }`}
+            >
+              Notes
+            </Text>
+            <TextInput
+              ref={notesInputRef}
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Optional notes about this activity"
+              placeholderTextColor={colors.textSecondary}
+              multiline
+              numberOfLines={3}
+              className="px-4 py-3 border rounded-lg text-base"
+              style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.text }}
+              textAlignVertical="top"
+              returnKeyType="done"
+              onSubmitEditing={() => Keyboard.dismiss()}
+              onFocus={() => {
+                setTimeout(() => {
+                  scrollToInput(notesInputRef);
+                }, 100);
+              }}
+            />
+          </View>
+
           {/* Recurring Options */}
           {!hideRecurring && (
             <View>
@@ -1320,9 +1333,9 @@ function ActivityForm(
             : undefined
         }
         max={wheelTarget?.field === 'weight' ? 1000 : 200}
-        step={wheelTarget?.field === 'weight' ? 5 : 1}
+        step={wheelTarget?.field === 'weight' ? weightIncrement : 1}
         unit={wheelTarget?.field === 'weight' ? 'lbs' : undefined}
-        stepOptions={wheelTarget?.field === 'weight' ? [2.5, 5, 10] : undefined}
+        preserveValue={wheelTarget?.field === 'weight'}
         onConfirm={nextValue => {
           if (wheelTarget) {
             confirmSetField(wheelTarget.setId, wheelTarget.field, nextValue);

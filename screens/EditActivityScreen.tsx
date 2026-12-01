@@ -6,6 +6,7 @@ import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
+import { useWorkoutSession } from '../context/WorkoutSessionContext';
 import ActivityForm, { ActivityFormHandle } from '../components/ActivityForm';
 import {
   addActivity,
@@ -29,6 +30,7 @@ dayjs.extend(isSameOrAfter);
 export default function EditActivityScreen({ navigation, route }: any) {
   const { activityId, supersetId: paramSupersetId } = route.params;
   const dispatch = useDispatch();
+  const sessionControls = useWorkoutSession();
   const { colorScheme, colors } = useTheme();
   const isDark = colorScheme === 'dark';
 
@@ -76,6 +78,18 @@ export default function EditActivityScreen({ navigation, route }: any) {
   }, [workingActivities, activeIndex, editedActivities, isAddingNew]);
 
   const isSuperset = !!resolvedSupersetId && workingActivities.length > 0;
+
+  const finishEditing = useCallback(() => {
+    const current = sessionControls.current;
+    if (current && current.id !== (resolvedSupersetId || activityId)) {
+      navigation.popTo('Main', {
+        screen: 'Weekly',
+        params: { screen: current.route, params: current.params },
+      });
+    } else {
+      navigation.goBack();
+    }
+  }, [navigation, sessionControls.current, resolvedSupersetId, activityId]);
 
   // ── Single activity helpers (unchanged from original) ──
 
@@ -242,7 +256,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
         order: activity.order,
       };
       dispatch(updateActivity(finalActivity));
-      navigation.goBack();
+      finishEditing();
     }
   };
 
@@ -297,7 +311,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
       dispatch(addActivity(edited || newAct));
     }
 
-    navigation.goBack();
+    finishEditing();
   }, [
     snapshotCurrentForm,
     editedActivities,
@@ -305,6 +319,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
     pendingAdditions,
     dispatch,
     navigation,
+    finishEditing,
   ]);
 
   const handleRemoveFromSuperset = useCallback(
@@ -473,6 +488,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
     supersetActivitiesFromRedux,
     activity,
     navigation,
+    finishEditing,
     dispatch,
   ]);
 
@@ -511,13 +527,13 @@ export default function EditActivityScreen({ navigation, route }: any) {
           {
             text: 'Discard',
             style: 'destructive',
-            onPress: () => navigation.goBack(),
+            onPress: () => finishEditing(),
           },
         ]
       );
       return;
     }
-    navigation.goBack();
+    finishEditing();
   }, [
     snapshotCurrentForm,
     currentActivity,
@@ -525,6 +541,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
     pendingRemovals,
     pendingAdditions,
     navigation,
+    finishEditing,
   ]);
 
   // ── Not found state ──
@@ -550,7 +567,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
         mode="edit"
         initialActivity={activity}
         onSave={handleSingleSave}
-        onCancel={() => navigation.goBack()}
+        onCancel={() => finishEditing()}
         onDelete={handleSingleDelete}
       />
     );
@@ -562,10 +579,21 @@ export default function EditActivityScreen({ navigation, route }: any) {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <AppHeader
         clearsTopTabBar
-        leftAction={<HeaderButton label="Cancel" onPress={handleSupersetCancel} />}
-        rightAction={<HeaderButton label="Save" onPress={handleSupersetSaveAll} />}
+        leftAction={
+          <HeaderButton label="Cancel" onPress={handleSupersetCancel} />
+        }
+        rightAction={
+          <HeaderButton label="Save" onPress={handleSupersetSaveAll} />
+        }
       >
-        <Text style={{ fontSize: 17, fontWeight: '600', color: colors.text, textAlign: 'center' }}>
+        <Text
+          style={{
+            fontSize: 17,
+            fontWeight: '600',
+            color: colors.text,
+            textAlign: 'center',
+          }}
+        >
           Edit {getSupersetLabel(workingActivities.length)}
         </Text>
       </AppHeader>
@@ -701,13 +729,17 @@ export default function EditActivityScreen({ navigation, route }: any) {
             <Ionicons
               name="add"
               size={18}
-              color={isAddingNew ? colors.primary.foreground : colors.textSecondary}
+              color={
+                isAddingNew ? colors.primary.foreground : colors.textSecondary
+              }
             />
             <Text
               style={{
                 fontSize: 14,
                 fontWeight: '500',
-                color: isAddingNew ? colors.primary.foreground : colors.textSecondary,
+                color: isAddingNew
+                  ? colors.primary.foreground
+                  : colors.textSecondary,
               }}
             >
               Add

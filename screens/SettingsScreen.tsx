@@ -24,6 +24,7 @@ import SegmentedControl from '../components/SegmentedControl';
 import { useTutorial } from '../components/tutorial';
 import { ThemePreference, useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { WEIGHT_INCREMENT_OPTIONS } from '../utils/weightIncrement';
 import { usePreferences } from '../context/PreferencesContext';
 import { clearSyncData, flushPendingSync } from '../services/syncService';
 import { clearUserData } from '../utils/storage';
@@ -60,6 +61,8 @@ export default function SettingsScreen({ navigation }: any) {
   const chevronColor = isDark ? colors.textSecondary : colors.textTertiary;
   const { user, signOut, isConfigured, getAccessToken } = useAuth();
   const {
+    weightIncrement,
+    setWeightIncrement,
     firstDayOfWeek,
     setFirstDayOfWeek,
     autoRestTimer,
@@ -791,6 +794,62 @@ export default function SettingsScreen({ navigation }: any) {
                   Monday
                 </Text>
               </TouchableOpacity>
+            </View>
+          </View>
+          <View
+            style={{
+              height: 0.5,
+              backgroundColor: colors.border,
+              marginLeft: 16,
+            }}
+          />
+          <View className="p-4">
+            <Text
+              className="text-base font-medium mb-2"
+              style={{ color: colors.text }}
+            >
+              Weight increment
+            </Text>
+            <Text
+              className="text-sm mb-3"
+              style={{ color: colors.textSecondary }}
+            >
+              Step used by weight wheels and quick choices. Existing weights
+              stay as entered.
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {WEIGHT_INCREMENT_OPTIONS.map(increment => (
+                <TouchableOpacity
+                  key={increment}
+                  onPress={() => setWeightIncrement(increment)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Weight increment ${increment} pounds`}
+                  accessibilityState={{ selected: weightIncrement === increment }}
+                  style={{
+                    minHeight: 44,
+                    minWidth: 44,
+                    paddingHorizontal: 12,
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    borderRadius: 8,
+                    backgroundColor:
+                      weightIncrement === increment
+                        ? colors.primary.main
+                        : colors.backgroundTertiary,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color:
+                        weightIncrement === increment
+                          ? colors.textInverse
+                          : colors.text,
+                    }}
+                  >
+                    {increment} lb
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </View>
           </View>
           <View

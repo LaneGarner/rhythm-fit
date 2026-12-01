@@ -23,6 +23,7 @@ interface SessionControls {
   current: SessionItem | null;
   start: (date: string, items: SessionItem[]) => void;
   advance: (fromId?: string) => SessionItem | null;
+  skip: () => SessionItem | null;
   end: () => void;
   startRest: (item: SessionItem, seconds: number) => void;
   skipRest: () => void;
@@ -183,10 +184,10 @@ export function WorkoutSessionProvider({
   const goToNext = (includeCurrent = false, fromId?: string) => {
     const value = sessionRef.current;
     if (!value) return null;
-    const selectedIndex = fromId
-      ? value.items.findIndex(item => item.id === fromId)
-      : value.index;
-    const startIndex = selectedIndex < 0 ? value.index : selectedIndex;
+    // A viewed or edited activity never becomes the session cursor.
+    if (fromId && fromId !== value.items[value.index]?.id)
+      return value.items[value.index];
+    const startIndex = value.index;
     const index = nextSessionIndex(
       value,
       store.getState().activities.data,
@@ -199,11 +200,45 @@ export function WorkoutSessionProvider({
     }
     if (includeCurrent && index === value.index) return value.items[index];
     if (timer.activityId === value.items[value.index]?.id) stopTimer();
-    commit({ ...value, index, rest: undefined });
+    const item = value.items[index];
+    const seconds = value.restDuration;
+    commit({
+      ...value,
+      index,
+      rest: {
+        remaining: seconds,
+        endsAt: Date.now() + seconds * 1000,
+      },
+    });
+    startCountdown(item.id, item.label, seconds);
     return value.items[index];
   };
   const advance = (fromId?: string) => goToNext(false, fromId);
   const resume = () => goToNext(true);
+  const skip = () => {
+    const value = sessionRef.current;
+    if (!value) return null;
+    const nextIndex = nextSessionIndex(value, store.getState().activities.data);
+    // With only the current activity left, keep it available rather than end.
+    if (nextIndex < 0) return value.items[value.index];
+    const items = [...value.items];
+    const [skipped] = items.splice(value.index, 1);
+    items.push(skipped);
+    const index = nextIndex - 1;
+    const item = items[index];
+    const seconds = value.restDuration;
+    commit({
+      ...value,
+      items,
+      index,
+      rest: {
+        remaining: seconds,
+        endsAt: Date.now() + seconds * 1000,
+      },
+    });
+    startCountdown(item.id, item.label, seconds);
+    return item;
+  };
   const skipRest = () => {
     const value = sessionRef.current;
     if (value) commit({ ...value, rest: undefined });
@@ -219,13 +254,9 @@ export function WorkoutSessionProvider({
   };
   const startRest = (item: SessionItem, seconds: number) => {
     const value = sessionRef.current;
-    if (!value) return;
+    if (!value || value.items[value.index]?.id !== item.id) return;
     commit({
       ...value,
-      index: Math.max(
-        0,
-        value.items.findIndex(value => value.id === item.id)
-      ),
       rest: { remaining: seconds, endsAt: Date.now() + seconds * 1000 },
     });
     startCountdown(item.id, item.label, seconds);
@@ -239,6 +270,7 @@ export function WorkoutSessionProvider({
         current: visible?.items[visible.index] || null,
         start,
         advance,
+        skip,
         end,
         startRest,
         skipRest,
