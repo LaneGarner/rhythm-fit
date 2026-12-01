@@ -5,6 +5,7 @@ import React, {
   useEffect,
   useState,
   useCallback,
+  useRef,
 } from 'react';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
@@ -33,9 +34,17 @@ import {
   updatePreferences,
 } from '../services/preferencesService';
 
+import {
+  DEFAULT_WEIGHT_INCREMENT,
+  normalizeWeightIncrement,
+} from '../utils/weightIncrement';
+
+const WEIGHT_INCREMENT_KEY = 'rhythm.weightIncrement';
 const ROGUE_TIMER_KEY = 'rhythm.rogueTimerEnabled';
 
 interface PreferencesContextProps {
+  weightIncrement: number;
+  setWeightIncrement: (increment: number) => void;
   firstDayOfWeek: WeekStartDay;
   setFirstDayOfWeek: (day: WeekStartDay) => void;
   autoRestTimer: boolean;
@@ -56,6 +65,8 @@ interface PreferencesContextProps {
 }
 
 export const PreferencesContext = createContext<PreferencesContextProps>({
+  weightIncrement: DEFAULT_WEIGHT_INCREMENT,
+  setWeightIncrement: () => {},
   firstDayOfWeek: DEFAULT_PREFERENCES.firstDayOfWeek,
   setFirstDayOfWeek: () => {},
   autoRestTimer: false,
@@ -78,6 +89,32 @@ export const PreferencesContext = createContext<PreferencesContextProps>({
 export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const [weightIncrement, setWeightIncrementState] = useState(
+    DEFAULT_WEIGHT_INCREMENT
+  );
+  const weightIncrementChanged = useRef(false);
+  const weightIncrementWrites = useRef(Promise.resolve());
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(WEIGHT_INCREMENT_KEY)
+      .then(value => {
+        if (active && !weightIncrementChanged.current)
+          setWeightIncrementState(normalizeWeightIncrement(value));
+      })
+      .catch(console.warn);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const setWeightIncrement = useCallback((increment: number) => {
+    const next = normalizeWeightIncrement(increment);
+    weightIncrementChanged.current = true;
+    setWeightIncrementState(next);
+    weightIncrementWrites.current = weightIncrementWrites.current
+      .catch(() => {})
+      .then(() => AsyncStorage.setItem(WEIGHT_INCREMENT_KEY, String(next)))
+      .catch(console.warn);
+  }, []);
   const [firstDayOfWeek, setFirstDayOfWeekState] = useState<WeekStartDay>(
     DEFAULT_PREFERENCES.firstDayOfWeek
   );
@@ -225,6 +262,8 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
   return (
     <PreferencesContext.Provider
       value={{
+        weightIncrement,
+        setWeightIncrement,
         firstDayOfWeek,
         setFirstDayOfWeek: handleSetFirstDayOfWeek,
         autoRestTimer,

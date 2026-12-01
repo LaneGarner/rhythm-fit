@@ -26,6 +26,7 @@ import {
 import { getActivityTypes } from '../services/activityTypeService';
 import { useAuth } from '../context/AuthContext';
 import { addToLibrary } from '../services/libraryService';
+import { usePreferences } from '../context/PreferencesContext';
 import { useTheme } from '../theme/ThemeContext';
 import {
   Activity,
@@ -89,6 +90,7 @@ function ActivityForm(
   ref: React.Ref<ActivityFormHandle>
 ) {
   const { colorScheme, colors } = useTheme();
+  const { weightIncrement } = usePreferences();
   const isDark = colorScheme === 'dark';
   const { getAccessToken } = useAuth();
 
@@ -1331,9 +1333,9 @@ function ActivityForm(
             : undefined
         }
         max={wheelTarget?.field === 'weight' ? 1000 : 200}
-        step={wheelTarget?.field === 'weight' ? 5 : 1}
+        step={wheelTarget?.field === 'weight' ? weightIncrement : 1}
         unit={wheelTarget?.field === 'weight' ? 'lbs' : undefined}
-        stepOptions={wheelTarget?.field === 'weight' ? [2.5, 5, 10] : undefined}
+        preserveValue={wheelTarget?.field === 'weight'}
         onConfirm={nextValue => {
           if (wheelTarget) {
             confirmSetField(wheelTarget.setId, wheelTarget.field, nextValue);

@@ -27,12 +27,15 @@ import {
   formatPlateResult,
   getCachedEquipment,
 } from '../services/equipmentService';
+import { usePreferences } from '../context/PreferencesContext';
+import { buildWheelValues } from '../utils/weightIncrement';
 import { useTheme } from '../theme/ThemeContext';
 
 type CalculatorMode = 'findPlates' | 'calculateWeight';
 
 export default function CalculatorScreen({ navigation }: any) {
   const { colorScheme, colors } = useTheme();
+  const { weightIncrement } = usePreferences();
   const isDark = colorScheme === 'dark';
 
   const [equipment, setEquipment] = useState<EquipmentConfig | null>(null);
@@ -394,7 +397,6 @@ export default function CalculatorScreen({ navigation }: any) {
               <View>
                 {(() => {
                   const barbellWeight = selectedBarbell?.weight || 45;
-                  const startWeight = Math.ceil(barbellWeight / 5) * 5;
 
                   const availablePlates =
                     equipment?.plates.filter(p => p.count > 0) || [];
@@ -402,31 +404,22 @@ export default function CalculatorScreen({ navigation }: any) {
                     (sum, plate) => sum + plate.weight * plate.count,
                     0
                   );
-                  const maxWeight =
-                    Math.floor((barbellWeight + maxPlateWeight) / 5) * 5;
-
-                  const allRows = [
-                    { start: startWeight, end: 95 },
-                    { start: 100, end: 145 },
-                    { start: 150, end: 195 },
-                    { start: 200, end: 245 },
-                    { start: 250, end: 295 },
-                    { start: 300, end: 345 },
-                    { start: 350, end: 395 },
-                    { start: 400, end: 445 },
-                    { start: 450, end: 495 },
-                    { start: 500, end: 545 },
-                    { start: 550, end: 595 },
-                    { start: 600, end: 645 },
-                    { start: 650, end: 695 },
-                  ];
-
-                  const filteredRows = allRows
-                    .filter(row => row.start <= maxWeight)
-                    .map(row => ({
-                      start: row.start,
-                      end: Math.min(row.end, maxWeight),
-                    }));
+                  const maxWeight = barbellWeight + maxPlateWeight;
+                  const parsedWeight = Number(targetWeight);
+                  const anchor =
+                    targetWeight && Number.isFinite(parsedWeight)
+                      ? Math.max(barbellWeight, Math.min(maxWeight, parsedWeight))
+                      : barbellWeight;
+                  const weights = buildWheelValues(
+                    barbellWeight,
+                    maxWeight,
+                    weightIncrement,
+                    anchor
+                  );
+                  const filteredRows: number[][] = [];
+                  for (let index = 0; index < weights.length; index += 10) {
+                    filteredRows.push(weights.slice(index, index + 10));
+                  }
 
                   const rows = showAllWeights
                     ? filteredRows
@@ -437,12 +430,7 @@ export default function CalculatorScreen({ navigation }: any) {
                     <>
                       {rows.map((row, rowIndex) => (
                         <View key={rowIndex} className="flex-row mb-2">
-                          {Array.from(
-                            {
-                              length: Math.floor((row.end - row.start) / 5) + 1,
-                            },
-                            (_, i) => row.start + i * 5
-                          ).map(weight => (
+                          {row.map(weight => (
                             <TouchableOpacity
                               key={weight}
                               onPress={() => {
@@ -457,6 +445,10 @@ export default function CalculatorScreen({ navigation }: any) {
                                 }
                               }}
                               style={{
+                                minHeight: 44,
+                                minWidth: 44,
+                                justifyContent: 'center',
+                                alignItems: 'center',
                                 backgroundColor:
                                   targetWeight === weight.toString()
                                     ? colors.primary.main
@@ -466,7 +458,7 @@ export default function CalculatorScreen({ navigation }: any) {
                               }}
                               className="px-3 py-1.5 rounded-full mr-2"
                               accessibilityRole="button"
-                              accessibilityLabel={`${weight} pounds${targetWeight === weight.toString() ? ', selected' : ''}`}
+                              accessibilityLabel={`${weight} pounds, increment ${weightIncrement} pounds${targetWeight === weight.toString() ? ', selected' : ''}`}
                               accessibilityState={{
                                 selected: targetWeight === weight.toString(),
                               }}

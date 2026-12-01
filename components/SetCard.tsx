@@ -12,6 +12,7 @@ import DurationPickerModal from './DurationPickerModal';
 import NumericWheelModal from './NumericWheelModal';
 import PlateIcon from './PlateIcon';
 import SetCompletionButton from './SetCompletionButton';
+import { usePreferences } from '../context/PreferencesContext';
 import { useTheme } from '../theme/ThemeContext';
 import { ActivityType, SetData, TrackingField } from '../types/activity';
 import { secondsToTimeString } from '../utils/timeFormat';
@@ -56,6 +57,7 @@ export default function SetCard({
   timerAction,
 }: SetCardProps) {
   const { colorScheme, colors } = useTheme();
+  const { weightIncrement } = usePreferences();
   const isDark = colorScheme === 'dark';
   const [showDurationPicker, setShowDurationPicker] = useState(false);
   const [numericWheelField, setNumericWheelField] = useState<
@@ -70,9 +72,8 @@ export default function SetCard({
         ? {
             title: 'Weight',
             max: 1000,
-            step: 5,
+            step: weightIncrement,
             unit: 'lbs',
-            stepOptions: [2.5, 5, 10],
           }
         : null;
 
@@ -380,7 +381,7 @@ export default function SetCard({
           max={numericWheelConfig.max}
           step={numericWheelConfig.step}
           unit={numericWheelConfig.unit}
-          stepOptions={numericWheelConfig.stepOptions}
+          preserveValue={numericWheelField === 'weight'}
           onConfirm={nextValue => {
             if (numericWheelField) {
               onUpdateSet(set.id, { [numericWheelField]: nextValue });
