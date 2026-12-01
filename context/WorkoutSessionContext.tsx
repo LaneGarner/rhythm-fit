@@ -199,7 +199,17 @@ export function WorkoutSessionProvider({
     }
     if (includeCurrent && index === value.index) return value.items[index];
     if (timer.activityId === value.items[value.index]?.id) stopTimer();
-    commit({ ...value, index, rest: undefined });
+    const item = value.items[index];
+    const seconds = value.restDuration;
+    commit({
+      ...value,
+      index,
+      rest: {
+        remaining: seconds,
+        endsAt: Date.now() + seconds * 1000,
+      },
+    });
+    startCountdown(item.id, item.label, seconds);
     return value.items[index];
   };
   const advance = (fromId?: string) => goToNext(false, fromId);
