@@ -31,7 +31,6 @@ function renderSets(sets, reduceMotion) {
   };
   for (const name of ['SetCard', 'SetCompletionButton', 'WorkoutSetSummary'])
     mocks[`./${name}`] = { __esModule: true, default: name };
-  mocks['./CompletedDivider'] = { CompletedDivider: 'CompletedDivider' };
   const exports = {};
   vm.runInNewContext(
     ts.transpileModule(
