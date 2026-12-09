@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
-const load = require('./helpers/loadTs.cjs')();
 
 const react = {
   createElement(type, props, ...children) {
@@ -12,7 +11,7 @@ const react = {
   },
 };
 
-function renderSetCard(index, totalSets, title) {
+function renderSetCard(index, title) {
   const mocks = {
     react: {
       __esModule: true,
@@ -44,7 +43,6 @@ function renderSetCard(index, totalSets, title) {
     '../theme/ThemeContext': {
       useTheme: () => ({ colorScheme: 'light', colors: {} }),
     },
-    '../utils/setLabel': load(path.resolve(__dirname, '../utils/setLabel.ts')),
     '../utils/timeFormat': { secondsToTimeString: () => '' },
   };
   const exports = {};
@@ -74,7 +72,6 @@ function renderSetCard(index, totalSets, title) {
   return exports.default({
     set: { id: `set-${index}`, completed: false },
     index,
-    totalSets,
     title,
     trackingFields: [],
     activityType: 'weight-training',
@@ -91,17 +88,16 @@ function textContent(node) {
   return node.children.map(textContent).join('');
 }
 
-test('set card renders each set number with the current total', () => {
+test('set card renders each plain set number', () => {
   for (const index of [0, 1, 2]) {
-    assert.ok(
-      textContent(renderSetCard(index, 3)).includes(`Set ${index + 1} of 3`)
-    );
+    const content = textContent(renderSetCard(index));
+    assert.ok(content.includes(`Set ${index + 1}`));
+    assert.equal(content.includes(' of '), false);
   }
-  assert.ok(textContent(renderSetCard(1, 2)).includes('Set 2 of 2'));
 });
 
 test('grouped set cards keep the activity title', () => {
-  const content = textContent(renderSetCard(1, 3, 'Back Squat'));
+  const content = textContent(renderSetCard(1, 'Back Squat'));
   assert.ok(content.includes('Back Squat'));
-  assert.equal(content.includes('Set 2 of 3'), false);
+  assert.equal(content.includes('Set 2'), false);
 });

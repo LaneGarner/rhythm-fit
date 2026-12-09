@@ -76,11 +76,7 @@ for (const reduceMotion of [false, true]) {
         child => child?.type === 'WorkoutSetSummary'
       );
       assert.equal(summaries.length, 1);
-      assert.equal(summaries[0].props.total, sets.length);
-      assert.equal(
-        summaries[0].props.completed,
-        sets.filter(set => set.completed).length
-      );
+      assert.equal(summaries[0].props.units.length, sets.length);
       const animated = tree.children.filter(
         child => child?.type === 'AnimatedSetRow'
       );
@@ -92,13 +88,6 @@ for (const reduceMotion of [false, true]) {
         );
         assert.equal(Boolean(row.props.layout), !reduceMotion);
       }
-      const cards = animated.flatMap(row =>
-        row.children.filter(child => child?.type === 'SetCard')
-      );
-      assert.deepEqual(
-        cards.map(card => card.props.totalSets),
-        sets.map(() => sets.length)
-      );
     }
   });
 }

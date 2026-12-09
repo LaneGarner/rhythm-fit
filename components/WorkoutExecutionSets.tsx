@@ -43,7 +43,7 @@ export default function WorkoutExecutionSets({
     <View>
       {/* Keep progress in normal flow with the Watch controls. Putting it inside
           a layout-animated set row makes it lag as the timer header shrinks. */}
-      <WorkoutSetSummary completed={completed} total={units.length} />
+      <WorkoutSetSummary units={units} />
       {units.map((unit, position) => (
         <ReAnimated.View
           key={unit.id}
@@ -97,7 +97,6 @@ export default function WorkoutExecutionSets({
                 key={`${activity.id}-${set.id}`}
                 set={set}
                 index={setIndex}
-                totalSets={activity.sets?.length ?? 0}
                 title={grouped ? activity.name : undefined}
                 trackingFields={
                   activity.trackingFields ||
