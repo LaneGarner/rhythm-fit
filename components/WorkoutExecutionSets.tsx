@@ -15,6 +15,7 @@ import { secondsToTimeString } from '../utils/timeFormat';
 import SetCard from './SetCard';
 import SetCompletionButton from './SetCompletionButton';
 import WorkoutSetSummary from './WorkoutSetSummary';
+import { CompletedDivider } from './CompletedDivider';
 import { DEFAULT_TRACKING_FIELDS } from '../types/activity';
 
 export default function WorkoutExecutionSets({
@@ -36,6 +37,10 @@ export default function WorkoutExecutionSets({
   const reduceMotion = useReducedMotion();
   const units = buildExecutionUnits(activities, grouped);
   const groupLabel = getSupersetLabel(activities.length);
+  const completed = units.filter(unit => unit.completed).length;
+  const firstCompleted = units.findIndex(unit => unit.completed);
+  // Only separate the completed sets when the list is mixed.
+  const showCompletedDivider = completed > 0 && completed < units.length;
   return (
     <View>
       {/* Keep progress in normal flow with the Watch controls. Putting it inside
@@ -46,6 +51,9 @@ export default function WorkoutExecutionSets({
           key={unit.id}
           layout={reduceMotion ? undefined : LinearTransition.duration(150)}
         >
+          {showCompletedDivider && position === firstCompleted && (
+            <CompletedDivider count={completed} />
+          )}
           {grouped && (
             <View
               style={{

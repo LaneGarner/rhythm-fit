@@ -31,6 +31,7 @@ function renderSets(sets, reduceMotion) {
   };
   for (const name of ['SetCard', 'SetCompletionButton', 'WorkoutSetSummary'])
     mocks[`./${name}`] = { __esModule: true, default: name };
+  mocks['./CompletedDivider'] = { CompletedDivider: 'CompletedDivider' };
   const exports = {};
   vm.runInNewContext(
     ts.transpileModule(
@@ -90,3 +91,54 @@ for (const reduceMotion of [false, true]) {
     }
   });
 }
+
+function findDividers(node, found = []) {
+  if (!node || typeof node !== 'object') return found;
+  if (Array.isArray(node)) {
+    node.forEach(child => findDividers(child, found));
+    return found;
+  }
+  if (node.type === 'CompletedDivider') found.push(node);
+  (node.children || []).forEach(child => findDividers(child, found));
+  return found;
+}
+
+test('Completed divider shows only when some but not all sets are complete', () => {
+  const cases = [
+    { sets: [], dividers: 0 },
+    { sets: [{ id: 'a', completed: false }], dividers: 0 },
+    {
+      sets: [
+        { id: 'a', completed: false },
+        { id: 'b', completed: false },
+      ],
+      dividers: 0,
+    },
+    {
+      sets: [
+        { id: 'a', completed: true },
+        { id: 'b', completed: false },
+      ],
+      dividers: 1,
+    },
+    {
+      sets: [
+        { id: 'a', completed: true },
+        { id: 'b', completed: false },
+        { id: 'c', completed: true },
+      ],
+      dividers: 1,
+    },
+    {
+      sets: [
+        { id: 'a', completed: true },
+        { id: 'b', completed: true },
+      ],
+      dividers: 0,
+    },
+    { sets: [{ id: 'a', completed: true }], dividers: 0 },
+  ];
+  for (const { sets, dividers } of cases) {
+    assert.equal(findDividers(renderSets(sets, false)).length, dividers);
+  }
+});
