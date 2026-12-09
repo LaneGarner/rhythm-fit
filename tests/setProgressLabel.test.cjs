@@ -39,7 +39,8 @@ test('set progress handles totals, all-done, and empty states', () => {
     getSetProgressLabel(units([true, true, true])),
     'All 3 sets done'
   );
-  assert.equal(getSetProgressLabel(units([true])), 'All 1 set done');
+  assert.equal(getSetProgressLabel(units([true])), 'Set done');
+  assert.equal(getSetProgressLabel(units([false])), 'Set 1 of 1');
   assert.equal(getSetProgressLabel(units([])), 'Sets · 0');
   assert.equal(getSetProgressLabel(units([false, false, false])), 'Set 1 of 3');
   assert.equal(

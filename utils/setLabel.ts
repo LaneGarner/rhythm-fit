@@ -10,5 +10,7 @@ export function getSetProgressLabel(units: readonly SetProgressUnit[]): string {
   const current = units.find(unit => !unit.completed);
   if (current) return `Set ${current.number} of ${total}`;
 
-  return `All ${total} ${total === 1 ? 'set' : 'sets'} done`;
+  if (total === 1) return 'Set done';
+
+  return `All ${total} sets done`;
 }
