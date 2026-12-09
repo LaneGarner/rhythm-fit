@@ -92,6 +92,13 @@ for (const reduceMotion of [false, true]) {
         );
         assert.equal(Boolean(row.props.layout), !reduceMotion);
       }
+      const cards = animated.flatMap(row =>
+        row.children.filter(child => child?.type === 'SetCard')
+      );
+      assert.deepEqual(
+        cards.map(card => card.props.totalSets),
+        sets.map(() => sets.length)
+      );
     }
   });
 }

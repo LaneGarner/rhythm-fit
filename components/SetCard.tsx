@@ -15,11 +15,13 @@ import SetCompletionButton from './SetCompletionButton';
 import { usePreferences } from '../context/PreferencesContext';
 import { useTheme } from '../theme/ThemeContext';
 import { ActivityType, SetData, TrackingField } from '../types/activity';
+import { getSetLabel } from '../utils/setLabel';
 import { secondsToTimeString } from '../utils/timeFormat';
 
 export interface SetCardProps {
   set: SetData;
   index: number;
+  totalSets: number;
   trackingFields: TrackingField[];
   activityType: ActivityType;
   onUpdateSet: (setId: string, updates: Partial<SetData>) => void;
@@ -44,6 +46,7 @@ const FIELD_CONFIG: Record<TrackingField, { label: string; unit?: string }> = {
 export default function SetCard({
   set,
   index,
+  totalSets,
   trackingFields,
   activityType,
   onUpdateSet,
@@ -64,6 +67,7 @@ export default function SetCard({
     'reps' | 'weight' | null
   >(null);
   const [distanceText, setDistanceText] = useState<Record<string, string>>({});
+  const setLabel = getSetLabel(index + 1, totalSets);
 
   const numericWheelConfig =
     numericWheelField === 'reps'
@@ -86,12 +90,19 @@ export default function SetCard({
       style={{ backgroundColor: colors.cardBackground }}
     >
       <View className="flex-row justify-between items-center mb-3 pt-3">
-        <View className="flex-row items-center" style={{ gap: 8 }}>
+        <View
+          className="flex-row items-center"
+          style={{ flex: 1, flexWrap: 'wrap', gap: 8, minWidth: 0 }}
+        >
           <Text
             className="text-lg font-semibold"
-            style={{ color: colors.text, opacity: 0.85 }}
+            style={{
+              color: colors.text,
+              flexShrink: 1,
+              opacity: 0.85,
+            }}
           >
-            {title || `Set ${index + 1}`}
+            {title || setLabel}
           </Text>
           {set.completed && (
             <View

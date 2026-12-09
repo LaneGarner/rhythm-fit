@@ -97,6 +97,7 @@ export default function WorkoutExecutionSets({
                 key={`${activity.id}-${set.id}`}
                 set={set}
                 index={setIndex}
+                totalSets={activity.sets?.length ?? 0}
                 title={grouped ? activity.name : undefined}
                 trackingFields={
                   activity.trackingFields ||
