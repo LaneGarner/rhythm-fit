@@ -1,5 +1,10 @@
 import React from 'react';
-import { Text, TouchableOpacity, View } from 'react-native';
+import {
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import ReAnimated, {
   LinearTransition,
   useReducedMotion,
@@ -17,6 +22,7 @@ import SetCompletionButton from './SetCompletionButton';
 import WorkoutSetSummary from './WorkoutSetSummary';
 import { CompletedDivider } from './CompletedDivider';
 import { DEFAULT_TRACKING_FIELDS } from '../types/activity';
+import { shouldStackTimerModes } from '../utils/activityControlLayout';
 
 export default function WorkoutExecutionSets({
   activities,
@@ -34,22 +40,26 @@ export default function WorkoutExecutionSets({
   onOpenPlateCalculator?: (activityId: string, setId: string) => void;
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const expandTimedSetActions = shouldStackTimerModes(width, fontScale);
   const reduceMotion = useReducedMotion();
   const units = buildExecutionUnits(activities, grouped);
+  const groupLabel = getSupersetLabel(activities.length);
   const completed = units.filter(unit => unit.completed).length;
   const firstCompleted = units.findIndex(unit => unit.completed);
-  const groupLabel = getSupersetLabel(activities.length);
+  // Only separate the completed sets when the list is mixed.
+  const showCompletedDivider = completed > 0 && completed < units.length;
   return (
     <View>
       {/* Keep progress in normal flow with the Watch controls. Putting it inside
           a layout-animated set row makes it lag as the timer header shrinks. */}
-      <WorkoutSetSummary completed={completed} total={units.length} />
+      <WorkoutSetSummary units={units} />
       {units.map((unit, position) => (
         <ReAnimated.View
           key={unit.id}
           layout={reduceMotion ? undefined : LinearTransition.duration(150)}
         >
-          {position === firstCompleted && (
+          {showCompletedDivider && position === firstCompleted && (
             <CompletedDivider count={completed} />
           )}
           {grouped && (
@@ -120,6 +130,7 @@ export default function WorkoutExecutionSets({
                   duration > 0 ? (
                     <TouchableOpacity
                       accessibilityRole="button"
+                      accessibilityLabel={`Start ${activity.name} timer, ${secondsToTimeString(Math.ceil(duration))}`}
                       onPress={() =>
                         onStartTimedSet(
                           set.id,
@@ -128,7 +139,8 @@ export default function WorkoutExecutionSets({
                         )
                       }
                       style={{
-                        alignSelf: 'center',
+                        alignSelf: expandTimedSetActions ? 'stretch' : 'center',
+                        width: expandTimedSetActions ? '100%' : undefined,
                         justifyContent: 'center',
                         minHeight: 44,
                         paddingHorizontal: 16,

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import { shouldStackCenteredHeader } from '../utils/headerLayout';
 
 const APP_HEADER_HEIGHT = 52;
 const TOP_TAB_BAR_CLEARANCE = 56;
@@ -18,6 +19,7 @@ function CenteredHeaderRow({
   rightAction,
   children,
 }: Pick<AppHeaderProps, 'leftAction' | 'rightAction' | 'children'>) {
+  const [rowWidth, setRowWidth] = useState(0);
   const [leftSize, setLeftSize] = useState({ width: 0, height: 0 });
   const [rightSize, setRightSize] = useState({ width: 0, height: 0 });
   const sideWidth = Math.max(
@@ -29,9 +31,57 @@ function CenteredHeaderRow({
     leftAction ? leftSize.height : 0,
     rightAction ? rightSize.height : 0
   );
+  const isStacked = shouldStackCenteredHeader(
+    rowWidth,
+    leftAction ? leftSize.width : 0,
+    rightAction ? rightSize.width : 0
+  );
+
+  if (isStacked) {
+    return (
+      <View onLayout={event => setRowWidth(event.nativeEvent.layout.width)}>
+        <View
+          style={{
+            minHeight: APP_HEADER_HEIGHT,
+            flexDirection: 'row',
+            alignItems: 'center',
+          }}
+        >
+          {leftAction && (
+            <View
+              onLayout={event => setLeftSize(event.nativeEvent.layout)}
+              style={{ flexShrink: 0 }}
+            >
+              {leftAction}
+            </View>
+          )}
+          {rightAction && (
+            <View
+              onLayout={event => setRightSize(event.nativeEvent.layout)}
+              style={{ flexShrink: 0, marginLeft: 'auto' }}
+            >
+              {rightAction}
+            </View>
+          )}
+        </View>
+        <View
+          style={{
+            width: '100%',
+            alignItems: 'center',
+            paddingBottom: 4,
+          }}
+        >
+          {children}
+        </View>
+      </View>
+    );
+  }
 
   return (
-    <View style={{ minHeight: rowHeight, justifyContent: 'center' }}>
+    <View
+      onLayout={event => setRowWidth(event.nativeEvent.layout.width)}
+      style={{ minHeight: rowHeight, justifyContent: 'center' }}
+    >
       {leftAction && (
         <View
           pointerEvents="box-none"
@@ -90,7 +140,8 @@ export default function AppHeader({
         // iPadOS promotes the native Liquid Glass tab bar to the top of the
         // screen. Keep the content title in its own layer below that floating
         // navigation instead of letting the two headers compete.
-        paddingTop: insets.top + (topTabBarClearance ? TOP_TAB_BAR_CLEARANCE : 0),
+        paddingTop:
+          insets.top + (topTabBarClearance ? TOP_TAB_BAR_CLEARANCE : 0),
         paddingHorizontal: Math.max(16, insets.left, insets.right),
         backgroundColor: colors.surface,
         borderBottomColor: colors.border,
