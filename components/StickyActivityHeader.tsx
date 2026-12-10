@@ -59,12 +59,12 @@ export function StickyCompactHeader({
         }}
       >
         <Text
-          numberOfLines={1}
           style={{
             fontSize: 16,
             fontWeight: '600',
             color: colors.text,
-            flexShrink: 1,
+            textAlign: 'center',
+            width: '100%',
           }}
         >
           {title}

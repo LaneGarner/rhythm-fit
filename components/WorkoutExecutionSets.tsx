@@ -1,5 +1,10 @@
 import React from 'react';
-import { Text, TouchableOpacity, View } from 'react-native';
+import {
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import ReAnimated, {
   LinearTransition,
   useReducedMotion,
@@ -17,6 +22,7 @@ import SetCompletionButton from './SetCompletionButton';
 import WorkoutSetSummary from './WorkoutSetSummary';
 import { CompletedDivider } from './CompletedDivider';
 import { DEFAULT_TRACKING_FIELDS } from '../types/activity';
+import { shouldStackTimerModes } from '../utils/activityControlLayout';
 
 export default function WorkoutExecutionSets({
   activities,
@@ -34,6 +40,8 @@ export default function WorkoutExecutionSets({
   onOpenPlateCalculator?: (activityId: string, setId: string) => void;
 }) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const expandTimedSetActions = shouldStackTimerModes(width, fontScale);
   const reduceMotion = useReducedMotion();
   const units = buildExecutionUnits(activities, grouped);
   const groupLabel = getSupersetLabel(activities.length);
@@ -122,6 +130,7 @@ export default function WorkoutExecutionSets({
                   duration > 0 ? (
                     <TouchableOpacity
                       accessibilityRole="button"
+                      accessibilityLabel={`Start ${activity.name} timer, ${secondsToTimeString(Math.ceil(duration))}`}
                       onPress={() =>
                         onStartTimedSet(
                           set.id,
@@ -130,7 +139,8 @@ export default function WorkoutExecutionSets({
                         )
                       }
                       style={{
-                        alignSelf: 'center',
+                        alignSelf: expandTimedSetActions ? 'stretch' : 'center',
+                        width: expandTimedSetActions ? '100%' : undefined,
                         justifyContent: 'center',
                         minHeight: 44,
                         paddingHorizontal: 16,

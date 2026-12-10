@@ -14,7 +14,12 @@ function renderSets(sets, reduceMotion) {
   };
   const mocks = {
     react,
-    'react-native': { Text: 'Text', View: 'View', TouchableOpacity: 'Button' },
+    'react-native': {
+      Text: 'Text',
+      View: 'View',
+      TouchableOpacity: 'Button',
+      useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+    },
     'react-native-reanimated': {
       __esModule: true,
       default: { View: 'AnimatedSetRow' },
@@ -27,6 +32,9 @@ function renderSets(sets, reduceMotion) {
     ),
     '../utils/supersetUtils': { getSupersetLabel: () => 'Superset' },
     '../utils/timeFormat': { secondsToTimeString: () => '' },
+    '../utils/activityControlLayout': {
+      shouldStackTimerModes: () => false,
+    },
     '../types/activity': { DEFAULT_TRACKING_FIELDS: { 'weight-training': [] } },
   };
   for (const name of ['SetCard', 'SetCompletionButton', 'WorkoutSetSummary'])
