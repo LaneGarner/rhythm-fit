@@ -5,11 +5,26 @@ on:
     branches: ['main']
 
 jobs:
+  # Gate: every push to main ships to the App Store, so lint, type-check and
+  # tests must pass before a production build starts.
+  checks:
+    # Custom jobs default to the production EAS environment (and its
+    # variables). The checks need none of them, so use development instead.
+    environment: development
+    env:
+      # NODE_ENV=production loads React's production build (no act()), which
+      # breaks Jest. jest.config.js also forces NODE_ENV=test.
+      NODE_ENV: test
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - run: npm run ci
   # build_android:
   #   type: build
   #   params:
   #     platform: android
   build_ios:
+    needs: [checks]
     type: build
     params:
       platform: ios
