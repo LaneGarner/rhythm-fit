@@ -66,6 +66,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   jest.mocked(console.error).mockRestore();
+  jest.useRealTimers();
 });
 
 async function sync(local: Activity[], options: object = {}) {
@@ -118,6 +119,28 @@ describe('fetch (download)', () => {
   });
 
   it('sends the stored ETag and skips the write on 304 Not Modified', async () => {
+    // Freeze "now" at local noon so both syncs fall on the same local day in
+    // any time zone. Only Date is faked; real timers and microtasks keep the
+    // request-timeout and async storage code running normally.
+    jest.useFakeTimers({
+      now: new Date(2026, 2, 5, 12, 0, 0),
+      doNotFake: [
+        'hrtime',
+        'nextTick',
+        'performance',
+        'queueMicrotask',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'requestIdleCallback',
+        'cancelIdleCallback',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
     await skipRecovery();
     await AsyncStorage.setItem(`rhythm_history_etag_v1:${userId}`, '"v1"');
     const setItem = jest.mocked(AsyncStorage.setItem);

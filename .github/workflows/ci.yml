@@ -9,8 +9,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Superseded PR runs are cancelled; every push to main runs to completion.
+  # Pull requests share one group per ref, so a newer push to the PR cancels
+  # the older run. Pushes to main get one group per commit, so a newer push
+  # never cancels (or replaces a pending) run of an earlier commit.
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

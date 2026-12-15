@@ -174,7 +174,7 @@ it('logs a storage failure and still saves the next change', async () => {
   error.mockRestore();
 });
 
-// BUG: CoachScreen applies calendar changes with applyCoachCalendarPatch, but
+// BUG (applyCoachCalendarPatch is not persisted locally): CoachScreen applies calendar changes with applyCoachCalendarPatch, but
 // that action is missing from PERSIST_ACTIONS. The change is queued for sync
 // yet never written to local storage, so it is lost on relaunch (offline or
 // signed out) unless some other edit triggers a save first.

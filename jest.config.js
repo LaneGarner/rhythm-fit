@@ -4,6 +4,7 @@ module.exports = {
   // Only Jest suites live in __tests__/. tests/*.test.cjs run under node:test.
   roots: ['<rootDir>/__tests__'],
   testMatch: ['<rootDir>/__tests__/**/*.test.ts?(x)'],
+  restoreMocks: true,
   setupFiles: ['<rootDir>/__tests__/setup/env.ts'],
   setupFilesAfterEnv: ['<rootDir>/__tests__/setup/jest.setup.ts'],
   transformIgnorePatterns: [

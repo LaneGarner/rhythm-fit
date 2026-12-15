@@ -6,6 +6,7 @@ import {
 } from '@testing-library/react-native';
 import React from 'react';
 import { Text } from 'react-native';
+import { isBackendConfigured } from '../../config/api';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
 import * as syncMiddleware from '../../redux/syncMiddleware';
 import {
@@ -22,10 +23,11 @@ import {
   unsubscribe,
 } from '../test-utils/supabaseMock';
 
-// Treat the sync backend as configured so the token handoff is observable.
+// Treat the sync backend as configured (unless a test says otherwise) so the
+// token handoff is observable.
 jest.mock('../../config/api', () => ({
   ...jest.requireActual('../../config/api'),
-  isBackendConfigured: () => true,
+  isBackendConfigured: jest.fn(() => true),
 }));
 
 const auth = supabase.auth;
@@ -36,6 +38,7 @@ const renderAuth = () => renderHook(() => useAuth(), { wrapper });
 
 let setSyncAuth: jest.SpyInstance;
 beforeEach(() => {
+  jest.mocked(isBackendConfigured).mockReset().mockReturnValue(true);
   setSyncAuth = jest.spyOn(syncMiddleware, 'setSyncAuth');
 });
 afterEach(() => {
@@ -88,6 +91,18 @@ describe('session restore', () => {
     expect(auth.getSession).not.toHaveBeenCalled();
     expect(auth.onAuthStateChange).not.toHaveBeenCalled();
     expect(setSyncAuth).toHaveBeenLastCalledWith(null, false);
+  });
+
+  it('hands over the token with sync disabled when the backend is not configured', async () => {
+    jest.mocked(isBackendConfigured).mockReturnValue(false);
+    const session = makeSession();
+    auth.getSession.mockResolvedValue({ data: { session }, error: null });
+
+    const { result } = renderAuth();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.isConfigured).toBe(true);
+    expect(result.current.getAccessToken()).toBe(session.access_token);
+    expect(setSyncAuth).toHaveBeenLastCalledWith(session.access_token, false);
   });
 
   it('unsubscribes from auth changes on unmount', async () => {

@@ -41,7 +41,7 @@
 
 ## Checks
 
-- Run every check with `npm run ci` (lint, then typecheck, then tests). GitHub CI and the EAS production gate run the same command.
+- Run every check with `npm run ci` (lint, then typecheck, then tests). The GitHub CI workflow runs the same three scripts (`npm run lint`, `npm run typecheck`, `npm test`) as separate steps, and the EAS production gate runs `npm run ci`.
 - Lint with `npm run lint` (ESLint with `eslint-config-expo`, `eslint.config.js`). Warnings do not fail CI; errors do.
 - Type-check with `npm run typecheck`.
 - Check formatting with `npm run format:check`.

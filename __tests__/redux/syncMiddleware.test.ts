@@ -230,22 +230,22 @@ describe('what each action queues', () => {
     ).toBeUndefined();
   });
 
-  // BUG: removing a member renumbers (or, for a pair, dissolves) the remaining
-  // members locally, but only the removed activity is queued. The server and
-  // other devices keep the stale supersetId/supersetPosition on the others.
+  // BUG (removeFromSuperset does not sync the remaining members): removing a
+  // member renumbers (or, for a pair, dissolves) the remaining members
+  // locally, but only the removed activity is queued. The server and other
+  // devices keep the stale supersetId/supersetPosition on the others.
   it.failing(
     'removeFromSuperset also queues the remaining members',
     async () => {
       const store = signedInStore(supersetPair());
       store.dispatch(slice.removeFromSuperset('row'));
       await jest.advanceTimersByTimeAsync(0);
-      const curl = (await queue()).find(a => a.id === 'curl');
-      expect(curl).toBeDefined();
-      expect(curl?.supersetId).toBeUndefined();
+      expect(ids(await queue())).toEqual(['curl', 'row']);
     }
   );
 
-  // BUG: same gap when a superset member is deleted: the surviving member is
+  // BUG (deleteActivity does not sync the surviving superset members): same
+  // gap when a superset member is deleted. The surviving member is
   // dissolved/renumbered locally but never queued for upload.
   it.failing(
     'deleteActivity of a superset member queues the survivors',
@@ -316,9 +316,15 @@ describe('upload scheduling', () => {
 
   it('logs and skips the flush when queueing fails', async () => {
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
-    jest
-      .mocked(AsyncStorage.setItem)
-      .mockRejectedValueOnce(new Error('disk full'));
+    // Fail only writes to the pending-sync queue, whatever the write order.
+    // (jest.setup.ts restores the original implementation before each test.)
+    const setItem = jest.mocked(AsyncStorage.setItem);
+    const realSetItem = setItem.getMockImplementation()!;
+    setItem.mockImplementation((key, ...rest) =>
+      key === 'rhythm_pending_sync'
+        ? Promise.reject(new Error('disk full'))
+        : realSetItem(key, ...rest)
+    );
     const store = signedInStore();
     store.dispatch(slice.addActivity(morningRun()));
     await jest.advanceTimersByTimeAsync(5000);

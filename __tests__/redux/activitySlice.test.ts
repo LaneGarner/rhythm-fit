@@ -297,8 +297,9 @@ describe('createSuperset', () => {
     expect(reducer(state, createSuperset({ activityIds: [] }))).toBe(state);
   });
 
-  // BUG: ids are counted before they are resolved, so one real activity plus
-  // one stale/unknown id produces a "superset" with a single member.
+  // BUG (createSuperset builds a one-member superset from an unknown id): ids
+  // are counted before they are resolved, so one real activity plus one
+  // stale/unknown id produces a "superset" with a single member.
   it.failing(
     'does not create a one-member superset when an id is unknown',
     () => {

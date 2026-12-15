@@ -125,11 +125,8 @@ describe('marking sets', () => {
     expect(activity('bench').sets?.[0].completed).toBe(true);
     expect(activity('bench').completed).toBe(false);
     expect(screen.getByLabelText('Sets: 1 of 3 complete')).toBeOnTheScreen();
-    // State is announced through the label. accessibilityState.checked is set
-    // too, though ARIA does not define "checked" for role=button.
-    expect(setButton(1, true)).toHaveProp('accessibilityState', {
-      checked: true,
-    });
+    // The set's state is announced through its accessibility label.
+    expect(setButton(1, true)).toBeOnTheScreen();
   });
 
   it('undoes a completed set', async () => {
@@ -145,7 +142,7 @@ describe('marking sets', () => {
 
     expect(activity('bench').sets?.[1].completed).toBe(false);
     expect(screen.getByLabelText('Sets: 0 of 3 complete')).toBeOnTheScreen();
-    expect(setButton(2)).toHaveProp('accessibilityState', { checked: false });
+    expect(setButton(2)).toBeOnTheScreen();
   });
 
   it('completes the workout and leaves the screen after the last set', async () => {
@@ -234,8 +231,12 @@ describe('empty, loading, and error states', () => {
     expect(screen.getByLabelText('Sets: 0 of 0 complete')).toBeOnTheScreen();
   });
 
-  // Current behavior: the screen has no distinct loading or load-error UI.
-  // Both fall through to "Activity not found" (reported as a UX gap).
+  // KNOWN UX GAP: these two tests pin down current behavior, not the desired
+  // one. The screen has no distinct loading or load-error UI, so both states
+  // fall through to "Activity not found". AGENTS.md calls for a skeleton
+  // loader while loading and a clear error with a recovery path. When the
+  // screen is fixed, change these tests to assert the skeleton and the error
+  // state instead of "Activity not found".
   it('shows "Activity not found" while activities are still loading', async () => {
     testStore.dispatch({ type: loadActivitiesFromStorage.pending.type });
     await renderScreen({ activityId: 'bench' });

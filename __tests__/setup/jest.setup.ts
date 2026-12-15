@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { resetSupabaseMock } from '../test-utils/supabaseMock';
 
 // Official AsyncStorage in-memory mock.
@@ -66,12 +67,36 @@ jest.mock('expo-notifications', () => ({
 }));
 
 // No test may reach a real backend. Suites that exercise HTTP install their
-// own fetch mock; anything else fails immediately.
-const unexpectedFetch = jest.fn((input: unknown) =>
-  Promise.reject(new Error(`Unexpected network request in test: ${input}`))
-);
+// own fetch mock (test-utils/fetch.ts); anything else rejects immediately,
+// and the afterEach below fails the test even if the code under test
+// swallowed that rejection.
+let unexpectedFetch: jest.Mock;
+
+// restoreMocks (jest.config.js) only restores jest.spyOn spies. The
+// AsyncStorage mock's methods are plain jest.fn()s, so a leftover
+// mockRejectedValueOnce or mockImplementation would leak into the next test.
+// Reset each one to its original in-memory implementation before every test.
+const asyncStorageMocks = Object.values(AsyncStorage)
+  .filter(jest.isMockFunction)
+  .map(mock => ({ mock, original: mock.getMockImplementation() }));
 
 beforeEach(() => {
   resetSupabaseMock();
+  asyncStorageMocks.forEach(({ mock, original }) => {
+    mock.mockReset();
+    if (original) mock.mockImplementation(original);
+  });
+  unexpectedFetch = jest.fn((input: unknown) =>
+    Promise.reject(new Error(`Unexpected network request in test: ${input}`))
+  );
   globalThis.fetch = unexpectedFetch as unknown as typeof fetch;
+});
+
+afterEach(() => {
+  const urls = unexpectedFetch.mock.calls.map(([input]) => String(input));
+  if (urls.length > 0) {
+    throw new Error(
+      `Test made ${urls.length} unexpected network request(s): ${urls.join(', ')}`
+    );
+  }
 });
