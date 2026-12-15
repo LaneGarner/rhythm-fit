@@ -108,6 +108,26 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
       });
     };
 
+    // The other members of the superset `activityId` belonged to before this
+    // action. Their post-reducer versions are returned, so renumbered or
+    // dissolved members upload their new state, and an activity the action
+    // deleted is never returned (it is absent from `state`).
+    const formerSupersetMates = (activityId: string): Activity[] => {
+      const previousActivities = previousState.activities.data as Activity[];
+      const supersetId = previousActivities.find(
+        a => a.id === activityId
+      )?.supersetId;
+      if (!supersetId) return [];
+      const mateIds = new Set(
+        previousActivities
+          .filter(a => a.supersetId === supersetId && a.id !== activityId)
+          .map(a => a.id)
+      );
+      return (state.activities.data as Activity[]).filter(a =>
+        mateIds.has(a.id)
+      );
+    };
+
     // Fire and forget - don't block the UI
     (async () => {
       try {
@@ -144,6 +164,10 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
             completed: false,
           };
           await enqueueForSync(deletedActivity, true);
+          // The reducer renumbers or dissolves the surviving members.
+          for (const survivor of formerSupersetMates(activityId)) {
+            await enqueueForSync(survivor);
+          }
         } else if (action.type === 'activities/deleteActivitiesForDate') {
           const deletedDate = action.payload as string;
           const previousActivities = previousState.activities
@@ -207,9 +231,10 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
           if (activity) {
             await enqueueForSync(activity);
           }
-          // Also sync remaining activities in the superset (positions may have changed)
-          // Note: We can't easily get the old supersetId here, so we sync all activities
-          // that were modified (they have recent updated_at)
+          // The reducer renumbers the remaining members, or dissolves a pair.
+          for (const survivor of formerSupersetMates(activityId)) {
+            await enqueueForSync(survivor);
+          }
         } else if (action.type === 'activities/breakSuperset') {
           // Sync all activities that were in the superset
           const activities = state.activities.data as Activity[];

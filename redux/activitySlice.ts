@@ -164,22 +164,23 @@ const activitySlice = createSlice({
       });
     },
     createSuperset(state, action: PayloadAction<{ activityIds: string[] }>) {
-      const { activityIds } = action.payload;
-      if (activityIds.length < 2) return;
+      // Resolve ids first: unknown and repeated ids must not count toward
+      // the two-member minimum or leave gaps in the positions.
+      const indices = [...new Set(action.payload.activityIds)]
+        .map(id => state.data.findIndex(a => a.id === id))
+        .filter(index => index !== -1);
+      if (indices.length < 2) return;
 
       const supersetId = generateSupersetId();
       const now = new Date().toISOString();
 
-      activityIds.forEach((id, index) => {
-        const activityIndex = state.data.findIndex(a => a.id === id);
-        if (activityIndex !== -1) {
-          state.data[activityIndex] = {
-            ...state.data[activityIndex],
-            supersetId,
-            supersetPosition: index + 1,
-            updated_at: now,
-          };
-        }
+      indices.forEach((activityIndex, index) => {
+        state.data[activityIndex] = {
+          ...state.data[activityIndex],
+          supersetId,
+          supersetPosition: index + 1,
+          updated_at: now,
+        };
       });
     },
     addToSuperset(

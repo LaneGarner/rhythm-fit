@@ -297,11 +297,8 @@ describe('createSuperset', () => {
     expect(reducer(state, createSuperset({ activityIds: [] }))).toBe(state);
   });
 
-  // BUG (createSuperset builds a one-member superset from an unknown id): ids
-  // are counted before they are resolved, so one real activity plus one
-  // stale/unknown id produces a "superset" with a single member.
-  // Arrange and act run in beforeEach, outside it.failing, so a setup error
-  // fails the test instead of counting as the expected failure.
+  // Regression (#70): ids were counted before they were resolved, so one real
+  // activity plus one stale/unknown id produced a one-member "superset".
   describe('with an unknown id', () => {
     let bench: Activity | undefined;
     beforeEach(() => {
@@ -313,9 +310,38 @@ describe('createSuperset', () => {
       expect(bench).toMatchObject({ id: 'bench' });
     });
 
-    it.failing('does not create a one-member superset', () => {
+    it('does not create a one-member superset', () => {
       expect(bench?.supersetId).toBeUndefined();
     });
+  });
+
+  it('ignores a repeated id when counting members', () => {
+    const state = stateWith([benchPress(), morningRun()]);
+    expect(
+      reducer(state, createSuperset({ activityIds: ['bench', 'bench'] }))
+    ).toBe(state);
+  });
+
+  it('ignores a request where no id resolves', () => {
+    const state = stateWith([benchPress()]);
+    expect(
+      reducer(state, createSuperset({ activityIds: ['missing', 'gone'] }))
+    ).toBe(state);
+  });
+
+  it('numbers only resolved, distinct members, without gaps', () => {
+    const next = reducer(
+      stateWith([benchPress(), morningRun()]),
+      createSuperset({ activityIds: ['missing', 'run', 'run', 'bench'] })
+    );
+    const run = byId(next, 'run');
+    expect(run).toMatchObject({ supersetPosition: 1, updated_at: NOW });
+    expect(run?.supersetId).toMatch(/^superset-/);
+    expect(byId(next, 'bench')).toMatchObject({
+      supersetId: run?.supersetId,
+      supersetPosition: 2,
+    });
+    expect(next.data).toHaveLength(2);
   });
 });
 

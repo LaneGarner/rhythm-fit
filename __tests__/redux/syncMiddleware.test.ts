@@ -16,6 +16,7 @@ import {
   SUPERSET_ID,
   supersetPair,
   triset,
+  TRISET_ID,
 } from '../fixtures/activities';
 import { makeSession } from '../fixtures/users';
 import { createTestStore } from '../test-utils/store';
@@ -238,12 +239,9 @@ describe('what each action queues', () => {
     ).toBeUndefined();
   });
 
-  // BUG (removeFromSuperset does not sync the remaining members): removing a
-  // member renumbers (or, for a pair, dissolves) the remaining members
-  // locally, but only the removed activity is queued. The server and other
-  // devices keep the stale supersetId/supersetPosition on the others.
-  // Arrange and act run in beforeEach, outside it.failing, so a setup error
-  // fails the test instead of counting as the expected failure.
+  // Regression (#70): removing a member renumbers (or, for a pair, dissolves)
+  // the remaining members locally, but only the removed activity was queued.
+  // The server and other devices kept the stale supersetId/supersetPosition.
   describe('removeFromSuperset of a pair member', () => {
     let queuedIds: string[];
     beforeEach(async () => {
@@ -258,14 +256,13 @@ describe('what each action queues', () => {
       expect(queuedIds).toContain('row');
     });
 
-    it.failing('also queues the remaining members', () => {
+    it('also queues the remaining members', () => {
       expect(queuedIds).toEqual(['curl', 'row']);
     });
   });
 
-  // BUG (deleteActivity does not sync the surviving superset members): same
-  // gap when a superset member is deleted. The surviving member is
-  // dissolved/renumbered locally but never queued for upload.
+  // Regression (#70): same gap when a superset member is deleted. The
+  // surviving member was dissolved/renumbered locally but never queued.
   describe('deleteActivity of a pair member', () => {
     let queuedIds: string[];
     beforeEach(async () => {
@@ -280,9 +277,92 @@ describe('what each action queues', () => {
       expect(queuedIds).toContain('row');
     });
 
-    it.failing('queues the survivors', () => {
+    it('queues the survivors', () => {
       expect(queuedIds).toEqual(['curl', 'row']);
     });
+  });
+
+  it('removeFromSuperset of a pair member queues the dissolved survivor once, as stored after the change', async () => {
+    const store = signedInStore(supersetPair());
+    // The survivor already has an older pending upload.
+    await addManyToPendingSync([
+      { ...supersetPair()[1], updated_at: '2026-03-01T00:00:00.000Z' },
+    ]);
+    store.dispatch(slice.removeFromSuperset('row'));
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['curl', 'row']);
+    const curl = queued.find(a => a.id === 'curl');
+    expect(curl).toMatchObject({ id: 'curl', updated_at: NOW });
+    expect(curl).not.toHaveProperty('supersetId');
+    expect(curl).not.toHaveProperty('supersetPosition');
+    expect(curl?.deleted_at).toBeUndefined();
+  });
+
+  it('removeFromSuperset of a triset member queues each renumbered survivor once', async () => {
+    const store = signedInStore([...triset(), benchPress()]);
+    store.dispatch(slice.removeFromSuperset('press'));
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['dip', 'press', 'raise']);
+    expect(queued.find(a => a.id === 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+    });
+    expect(queued.find(a => a.id === 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+    });
+    expect(queued.find(a => a.id === 'press')?.supersetId).toBeUndefined();
+  });
+
+  it('deleteActivity of a triset member tombstones it and queues each renumbered survivor once', async () => {
+    const store = signedInStore([...triset(), benchPress()]);
+    // A survivor already pending must be replaced, not duplicated.
+    await addManyToPendingSync([
+      { ...triset()[2], updated_at: '2026-03-01T00:00:00.000Z' },
+    ]);
+    store.dispatch(slice.deleteActivity('press'));
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['dip', 'press', 'raise']);
+    expect(queued.find(a => a.id === 'press')?.deleted_at).toBe(NOW);
+    expect(queued.find(a => a.id === 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+      updated_at: NOW,
+    });
+    expect(queued.find(a => a.id === 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+      updated_at: NOW,
+    });
+    for (const id of ['raise', 'dip']) {
+      expect(queued.find(a => a.id === id)?.deleted_at).toBeUndefined();
+    }
+  });
+
+  it('deleteActivity of a pair member queues the dissolved survivor and keeps the deleted one a tombstone', async () => {
+    const store = signedInStore(supersetPair());
+    store.dispatch(slice.deleteActivity('row'));
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['curl', 'row']);
+    expect(queued.find(a => a.id === 'row')?.deleted_at).toBe(NOW);
+    const curl = queued.find(a => a.id === 'curl');
+    expect(curl?.deleted_at).toBeUndefined();
+    expect(curl).not.toHaveProperty('supersetId');
+    expect(curl).not.toHaveProperty('supersetPosition');
+    expect(store.getState().activities.data.map(a => a.id)).toEqual(['curl']);
+  });
+
+  it('deleteActivity of an activity outside a superset queues only that activity', async () => {
+    const store = signedInStore([benchPress(), ...supersetPair()]);
+    store.dispatch(slice.deleteActivity('bench'));
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['bench']);
+    expect(queued[0].deleted_at).toBe(NOW);
   });
 });
 

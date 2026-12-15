@@ -6,6 +6,7 @@ const PERSIST_ACTIONS = [
   'activities/addActivity',
   'activities/updateActivity',
   'activities/batchUpdateActivities',
+  'activities/applyCoachCalendarPatch',
   'activities/deleteActivity',
   'activities/deleteActivitiesForDate',
   'activities/setActivities',
