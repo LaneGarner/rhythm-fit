@@ -22,12 +22,21 @@ import { makeSession } from '../fixtures/users';
 import { createTestStore } from '../test-utils/store';
 
 // The real queue (AsyncStorage-backed) is used; only the network flush is
-// stubbed so retries can be observed.
-jest.mock('../../services/syncService', () => ({
-  ...jest.requireActual('../../services/syncService'),
-  flushPendingSync: jest.fn(),
-}));
+// stubbed so retries can be observed. addManyToPendingSync is wrapped so the
+// batch each action hands to the queue can be inspected.
+jest.mock('../../services/syncService', () => {
+  const actual = jest.requireActual('../../services/syncService');
+  return {
+    ...actual,
+    addManyToPendingSync: jest.fn(actual.addManyToPendingSync),
+    flushPendingSync: jest.fn(),
+  };
+});
 const flush = jest.mocked(flushPendingSync);
+const addMany = jest.mocked(addManyToPendingSync);
+/** The batch handed to the queue by the most recent call. */
+const lastBatch = () => addMany.mock.calls.at(-1)?.[0] ?? [];
+const batchIds = () => lastBatch().map(item => item.id);
 const TOKEN = makeSession().access_token;
 const NOW = '2026-03-05T09:30:00.000Z';
 
@@ -47,6 +56,7 @@ function signedInStore(activities: Activity[] = [benchPress()]) {
 beforeEach(async () => {
   await AsyncStorage.clear();
   flush.mockReset().mockResolvedValue(true);
+  addMany.mockClear();
   jest.useFakeTimers({ now: new Date(NOW) });
 });
 afterEach(async () => {
@@ -239,6 +249,32 @@ describe('what each action queues', () => {
     ).toBeUndefined();
   });
 
+  // Regression: a superset action the reducer ignores used to queue the
+  // untouched activity with a fresh updated_at, which could overwrite a newer
+  // edit made on another device.
+  it.each([
+    [
+      'createSuperset with one known id',
+      slice.createSuperset({ activityIds: ['bench', 'ghost'] }),
+    ],
+    [
+      'removeFromSuperset outside a superset',
+      slice.removeFromSuperset('bench'),
+    ],
+  ])(
+    '%s queues nothing when the reducer changes nothing',
+    async (_name, action) => {
+      const store = signedInStore([benchPress(), ...supersetPair()]);
+      const before = store.getState().activities.data;
+      store.dispatch(action);
+      expect(store.getState().activities.data).toBe(before);
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(addMany).not.toHaveBeenCalled();
+      expect(await queue()).toEqual([]);
+      expect(flush).not.toHaveBeenCalled();
+    }
+  );
+
   // Regression (#70): removing a member renumbers (or, for a pair, dissolves)
   // the remaining members locally, but only the removed activity was queued.
   // The server and other devices kept the stale supersetId/supersetPosition.
@@ -290,6 +326,8 @@ describe('what each action queues', () => {
     ]);
     store.dispatch(slice.removeFromSuperset('row'));
     await jest.advanceTimersByTimeAsync(0);
+    // The stored queue is keyed by id, so check the batch itself for repeats.
+    expect(batchIds()).toEqual(['row', 'curl']);
     const queued = await queue();
     expect(ids(queued)).toEqual(['curl', 'row']);
     const curl = queued.find(a => a.id === 'curl');
@@ -303,6 +341,7 @@ describe('what each action queues', () => {
     const store = signedInStore([...triset(), benchPress()]);
     store.dispatch(slice.removeFromSuperset('press'));
     await jest.advanceTimersByTimeAsync(0);
+    expect(batchIds()).toEqual(['press', 'raise', 'dip']);
     const queued = await queue();
     expect(ids(queued)).toEqual(['dip', 'press', 'raise']);
     expect(queued.find(a => a.id === 'raise')).toMatchObject({
@@ -324,6 +363,7 @@ describe('what each action queues', () => {
     ]);
     store.dispatch(slice.deleteActivity('press'));
     await jest.advanceTimersByTimeAsync(0);
+    expect(batchIds()).toEqual(['press', 'raise', 'dip']);
     const queued = await queue();
     expect(ids(queued)).toEqual(['dip', 'press', 'raise']);
     expect(queued.find(a => a.id === 'press')?.deleted_at).toBe(NOW);
@@ -363,6 +403,66 @@ describe('what each action queues', () => {
     const queued = await queue();
     expect(ids(queued)).toEqual(['bench']);
     expect(queued[0].deleted_at).toBe(NOW);
+  });
+});
+
+// Regression: each action used to build its batch through a different number
+// of awaits before taking the queue lock, so a later action could reach the
+// lock first and an earlier action's stale snapshot would overwrite it
+// (a deleted survivor came back live, or stale positions were uploaded).
+describe('back-to-back dispatches queue in dispatch order', () => {
+  function expectQueueMatchesStore(
+    queued: Queued[],
+    store: ReturnType<typeof signedInStore>,
+    deletedIds: string[]
+  ) {
+    const live = store.getState().activities.data;
+    for (const id of deletedIds) {
+      expect(live.find(a => a.id === id)).toBeUndefined();
+      expect(queued.find(a => a.id === id)?.deleted_at).toBe(NOW);
+    }
+    for (const activity of live) {
+      const entry = queued.find(a => a.id === activity.id);
+      if (!entry) continue;
+      expect(entry.deleted_at).toBeUndefined();
+      expect(entry.supersetId).toBe(activity.supersetId);
+      expect(entry.supersetPosition).toBe(activity.supersetPosition);
+    }
+  }
+
+  it('deleting every member of a pair tombstones both', async () => {
+    const store = signedInStore(supersetPair());
+    store.dispatch(slice.deleteActivity('row'));
+    store.dispatch(slice.deleteActivity('curl'));
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['curl', 'row']);
+    expectQueueMatchesStore(queued, store, ['curl', 'row']);
+  });
+
+  it('deleting every member of a triset tombstones all three', async () => {
+    const store = signedInStore([...triset(), benchPress()]);
+    for (const id of ['press', 'raise', 'dip']) {
+      store.dispatch(slice.deleteActivity(id));
+    }
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['dip', 'press', 'raise']);
+    expectQueueMatchesStore(queued, store, ['press', 'raise', 'dip']);
+  });
+
+  it('two removeFromSuperset calls on a triset leave final grouping queued', async () => {
+    const store = signedInStore(triset());
+    store.dispatch(slice.removeFromSuperset('press'));
+    store.dispatch(slice.removeFromSuperset('raise'));
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['dip', 'press', 'raise']);
+    for (const entry of queued) {
+      expect(entry).not.toHaveProperty('supersetId');
+      expect(entry).not.toHaveProperty('supersetPosition');
+    }
+    expectQueueMatchesStore(queued, store, []);
   });
 });
 

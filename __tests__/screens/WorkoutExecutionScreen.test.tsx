@@ -290,7 +290,8 @@ describe('empty, loading, and error states', () => {
         payload: [benchPress()],
       });
     });
-    expect(await screen.findByLabelText('Set 1 of 3')).toBeOnTheScreen();
+    // Wait for the loaded workout; expectProgress asserts the summary itself.
+    await screen.findByLabelText('Set 1 of 3');
     expectProgress('Set 1 of 3', 0, 3);
   });
 });

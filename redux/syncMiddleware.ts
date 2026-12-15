@@ -99,7 +99,7 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
 
     const queued: (Activity & { updated_at: string; deleted_at?: string })[] =
       [];
-    const enqueueForSync = async (activity: Activity, deleted = false) => {
+    const enqueueForSync = (activity: Activity, deleted = false) => {
       const now = new Date().toISOString();
       queued.push({
         ...activity,
@@ -128,149 +128,160 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
       );
     };
 
-    // Fire and forget - don't block the UI
-    (async () => {
-      try {
-        if (action.type === 'activities/addActivity') {
-          const activity = action.payload as Activity;
-          await enqueueForSync(activity);
-        } else if (action.type === 'activities/updateActivity') {
-          const activity = action.payload as Activity;
-          await enqueueForSync(activity);
-        } else if (action.type === 'activities/batchUpdateActivities') {
-          const updatedActivities = action.payload as Activity[];
-          for (const activity of updatedActivities) {
-            await enqueueForSync(activity);
-          }
-        } else if (action.type === 'activities/applyCoachCalendarPatch') {
-          const { remove, upsert } = action.payload as { remove: string[]; upsert: Activity[] };
-          const removed = new Set(remove);
-          for (const activity of previousState.activities.data as Activity[]) {
-            if (removed.has(activity.id)) await enqueueForSync(activity, true);
-          }
-          for (const activity of upsert) await enqueueForSync(activity);
-        } else if (action.type === 'activities/deleteActivity') {
-          const activityId = action.payload as string;
-          const previousActivities = previousState.activities
-            .data as Activity[];
-          const previousActivity = previousActivities.find(
-            a => a.id === activityId
-          );
-          const deletedActivity: Activity = previousActivity || {
-            id: activityId,
-            date: '',
-            type: 'other',
-            name: '',
-            completed: false,
-          };
-          await enqueueForSync(deletedActivity, true);
-          // The reducer renumbers or dissolves the surviving members.
-          for (const survivor of formerSupersetMates(activityId)) {
-            await enqueueForSync(survivor);
-          }
-        } else if (action.type === 'activities/deleteActivitiesForDate') {
-          const deletedDate = action.payload as string;
-          const previousActivities = previousState.activities
-            .data as Activity[];
-          const deletedActivities = previousActivities.filter(
-            a => a.date === deletedDate
-          );
-          for (const activity of deletedActivities) {
-            await enqueueForSync(activity, true);
-          }
-        } else if (
-          action.type === 'activities/markAllActivitiesCompleteForWeek' ||
-          action.type === 'activities/markAllActivitiesIncompleteForWeek'
-        ) {
-          const weekDates = action.payload as string[];
-          const activities = state.activities.data as Activity[];
-          const affectedActivities = activities.filter(a =>
-            weekDates.includes(a.date)
-          );
-          for (const activity of affectedActivities) {
-            await enqueueForSync(activity);
-          }
-        } else if (action.type === 'activities/reorderActivities') {
-          const { orderedIds } = action.payload as {
-            date: string;
-            orderedIds: string[];
-          };
-          const activities = state.activities.data as Activity[];
-          for (const id of orderedIds) {
-            const activity = activities.find(a => a.id === id);
-            if (activity) {
-              await enqueueForSync(activity);
-            }
-          }
-        } else if (action.type === 'activities/createSuperset') {
-          // Sync all activities that were added to the superset
-          const { activityIds } = action.payload as { activityIds: string[] };
-          const activities = state.activities.data as Activity[];
-          for (const id of activityIds) {
-            const activity = activities.find(a => a.id === id);
-            if (activity) {
-              await enqueueForSync(activity);
-            }
-          }
-        } else if (action.type === 'activities/addToSuperset') {
-          // Sync the activity that was added
-          const { activityId } = action.payload as {
-            supersetId: string;
-            activityId: string;
-          };
-          const activities = state.activities.data as Activity[];
-          const activity = activities.find(a => a.id === activityId);
-          if (activity) {
-            await enqueueForSync(activity);
-          }
-        } else if (action.type === 'activities/removeFromSuperset') {
-          // Sync the removed activity and any remaining superset activities
-          const activityId = action.payload as string;
-          const activities = state.activities.data as Activity[];
-          const activity = activities.find(a => a.id === activityId);
-          if (activity) {
-            await enqueueForSync(activity);
-          }
-          // The reducer renumbers the remaining members, or dissolves a pair.
-          for (const survivor of formerSupersetMates(activityId)) {
-            await enqueueForSync(survivor);
-          }
-        } else if (action.type === 'activities/breakSuperset') {
-          // Sync all activities that were in the superset
-          const activities = state.activities.data as Activity[];
-          // Find activities that just had their superset cleared
-          // (they won't have supersetId anymore but were just updated)
-          const recentlyUpdated = activities.filter(
-            a =>
-              a.updated_at &&
-              new Date().getTime() - new Date(a.updated_at).getTime() < 1000
-          );
-          for (const activity of recentlyUpdated) {
-            await enqueueForSync(activity);
-          }
-        } else if (action.type === 'activities/swapSupersetOrder') {
-          // Sync both swapped activities
-          const { id1, id2 } = action.payload as {
-            supersetId: string;
-            id1: string;
-            id2: string;
-          };
-          const activities = state.activities.data as Activity[];
-          const activity1 = activities.find(a => a.id === id1);
-          const activity2 = activities.find(a => a.id === id2);
-          if (activity1) await enqueueForSync(activity1);
-          if (activity2) await enqueueForSync(activity2);
-        }
+    // The superset reducers return early when nothing changes. Queuing then
+    // would only stamp a fresh updated_at that can overwrite a newer edit
+    // from another device.
+    const unchanged = previousState.activities.data === state.activities.data;
 
-        // Upload shortly after the burst of activity changes settles. This
-        // keeps the server (and Daily Brief) current without issuing one
-        // request per Redux action.
-        await addManyToPendingSync(queued);
-        scheduleAutoSync();
-      } catch (err) {
-        console.error('Background sync failed:', err);
+    // Build the batch synchronously and hand it to the queue in this same
+    // tick. The queue lock serves callers in call order, so batches land in
+    // dispatch order however many entries each action adds.
+    try {
+      if (action.type === 'activities/addActivity') {
+        const activity = action.payload as Activity;
+        enqueueForSync(activity);
+      } else if (action.type === 'activities/updateActivity') {
+        const activity = action.payload as Activity;
+        enqueueForSync(activity);
+      } else if (action.type === 'activities/batchUpdateActivities') {
+        const updatedActivities = action.payload as Activity[];
+        for (const activity of updatedActivities) {
+          enqueueForSync(activity);
+        }
+      } else if (action.type === 'activities/applyCoachCalendarPatch') {
+        const { remove, upsert } = action.payload as {
+          remove: string[];
+          upsert: Activity[];
+        };
+        const removed = new Set(remove);
+        for (const activity of previousState.activities.data as Activity[]) {
+          if (removed.has(activity.id)) enqueueForSync(activity, true);
+        }
+        for (const activity of upsert) enqueueForSync(activity);
+      } else if (action.type === 'activities/deleteActivity') {
+        const activityId = action.payload as string;
+        const previousActivities = previousState.activities.data as Activity[];
+        const previousActivity = previousActivities.find(
+          a => a.id === activityId
+        );
+        const deletedActivity: Activity = previousActivity || {
+          id: activityId,
+          date: '',
+          type: 'other',
+          name: '',
+          completed: false,
+        };
+        enqueueForSync(deletedActivity, true);
+        // The reducer renumbers or dissolves the surviving members.
+        for (const survivor of formerSupersetMates(activityId)) {
+          enqueueForSync(survivor);
+        }
+      } else if (action.type === 'activities/deleteActivitiesForDate') {
+        const deletedDate = action.payload as string;
+        const previousActivities = previousState.activities.data as Activity[];
+        const deletedActivities = previousActivities.filter(
+          a => a.date === deletedDate
+        );
+        for (const activity of deletedActivities) {
+          enqueueForSync(activity, true);
+        }
+      } else if (
+        action.type === 'activities/markAllActivitiesCompleteForWeek' ||
+        action.type === 'activities/markAllActivitiesIncompleteForWeek'
+      ) {
+        const weekDates = action.payload as string[];
+        const activities = state.activities.data as Activity[];
+        const affectedActivities = activities.filter(a =>
+          weekDates.includes(a.date)
+        );
+        for (const activity of affectedActivities) {
+          enqueueForSync(activity);
+        }
+      } else if (action.type === 'activities/reorderActivities') {
+        const { orderedIds } = action.payload as {
+          date: string;
+          orderedIds: string[];
+        };
+        const activities = state.activities.data as Activity[];
+        for (const id of orderedIds) {
+          const activity = activities.find(a => a.id === id);
+          if (activity) {
+            enqueueForSync(activity);
+          }
+        }
+      } else if (action.type === 'activities/createSuperset') {
+        if (unchanged) return result;
+        // Sync all activities that were added to the superset
+        const { activityIds } = action.payload as { activityIds: string[] };
+        const activities = state.activities.data as Activity[];
+        for (const id of activityIds) {
+          const activity = activities.find(a => a.id === id);
+          if (activity) {
+            enqueueForSync(activity);
+          }
+        }
+      } else if (action.type === 'activities/addToSuperset') {
+        // Sync the activity that was added
+        const { activityId } = action.payload as {
+          supersetId: string;
+          activityId: string;
+        };
+        const activities = state.activities.data as Activity[];
+        const activity = activities.find(a => a.id === activityId);
+        if (activity) {
+          enqueueForSync(activity);
+        }
+      } else if (action.type === 'activities/removeFromSuperset') {
+        if (unchanged) return result;
+        // Sync the removed activity and any remaining superset activities
+        const activityId = action.payload as string;
+        const activities = state.activities.data as Activity[];
+        const activity = activities.find(a => a.id === activityId);
+        if (activity) {
+          enqueueForSync(activity);
+        }
+        // The reducer renumbers the remaining members, or dissolves a pair.
+        for (const survivor of formerSupersetMates(activityId)) {
+          enqueueForSync(survivor);
+        }
+      } else if (action.type === 'activities/breakSuperset') {
+        // Sync all activities that were in the superset
+        const activities = state.activities.data as Activity[];
+        // Find activities that just had their superset cleared
+        // (they won't have supersetId anymore but were just updated)
+        const recentlyUpdated = activities.filter(
+          a =>
+            a.updated_at &&
+            new Date().getTime() - new Date(a.updated_at).getTime() < 1000
+        );
+        for (const activity of recentlyUpdated) {
+          enqueueForSync(activity);
+        }
+      } else if (action.type === 'activities/swapSupersetOrder') {
+        // Sync both swapped activities
+        const { id1, id2 } = action.payload as {
+          supersetId: string;
+          id1: string;
+          id2: string;
+        };
+        const activities = state.activities.data as Activity[];
+        const activity1 = activities.find(a => a.id === id1);
+        const activity2 = activities.find(a => a.id === id2);
+        if (activity1) enqueueForSync(activity1);
+        if (activity2) enqueueForSync(activity2);
       }
-    })();
+
+      // Fire and forget - don't block the UI. Upload shortly after the burst
+      // of activity changes settles. This keeps the server (and Daily Brief)
+      // current without issuing one request per Redux action.
+      addManyToPendingSync(queued)
+        .then(() => scheduleAutoSync())
+        .catch(err => {
+          console.error('Background sync failed:', err);
+        });
+    } catch (err) {
+      console.error('Background sync failed:', err);
+    }
   }
 
   return result;
