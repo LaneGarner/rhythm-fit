@@ -41,14 +41,14 @@
 
 ## Checks
 
+- Run every check with `npm run ci` (lint, then typecheck, then tests). GitHub CI and the EAS production gate run the same command.
+- Lint with `npm run lint` (ESLint with `eslint-config-expo`, `eslint.config.js`). Warnings do not fail CI; errors do.
 - Type-check with `npm run typecheck`.
 - Check formatting with `npm run format:check`.
 - Apply formatting with `npm run format`.
-- Run tests after installation with `node --test tests/*.test.cjs`.
-- There is no `test` script in `package.json`.
-- There is no lint script or lint configuration.
-- Tests use Node's built-in `node:test` runner.
-- Tests transpile TypeScript sources with the installed `typescript` package.
+- Run all tests with `npm test`. It runs `npm run test:node` and `npm run test:jest`, and fails if either fails.
+- `npm run test:node` runs `tests/*.test.cjs` with Node's built-in `node:test` runner. These tests transpile TypeScript sources with the installed `typescript` package.
+- `npm run test:jest` runs Jest (`jest-expo` preset, `jest.config.js`) on `__tests__/**/*.test.ts(x)` only.
 - Run repository checks before opening a PR.
 - Record exactly what was verified and what was not.
 
@@ -84,6 +84,9 @@
 
 ## Testing
 
+- Put unit and integration tests in `__tests__/`. Use React Native Testing Library with accessible queries (`getByRole`, `getByLabelText`).
+- Reuse the shared fixtures in `__tests__/fixtures/` and the helpers in `__tests__/test-utils/` (store factory built from the real reducer and middleware, render helper, fetch fake).
+- `__tests__/setup/jest.setup.ts` mocks AsyncStorage, Supabase (`lib/supabase.ts`), and native modules, and makes any unexpected `fetch` fail. Tests must never call a real backend.
 - Add a regression test for every bug fix when practical.
 - Add integration tests across components, storage, and services when behavior crosses boundaries.
 - Add end-to-end coverage for critical user flows.

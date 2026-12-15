@@ -1,0 +1,463 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import reducer, {
+  addActivity,
+  addToSuperset,
+  applyCoachCalendarPatch,
+  batchUpdateActivities,
+  breakSuperset,
+  clearAllActivities,
+  createSuperset,
+  deleteActivitiesForDate,
+  deleteActivity,
+  loadActivitiesFromStorage,
+  markAllActivitiesCompleteForWeek,
+  markAllActivitiesIncompleteForWeek,
+  removeFromSuperset,
+  reorderActivities,
+  setActivities,
+  swapSupersetOrder,
+  updateActivity,
+} from '../../redux/activitySlice';
+import { Activity } from '../../types/activity';
+import {
+  benchPress,
+  legDay,
+  makeActivity,
+  morningRun,
+  OTHER_DATE,
+  SEED_DATE,
+  SEED_TIMESTAMP,
+  seedWeek,
+  SUPERSET_ID,
+  supersetPair,
+  triset,
+  TRISET_ID,
+} from '../fixtures/activities';
+import { createTestStore } from '../test-utils/store';
+
+const NOW = '2026-03-05T09:30:00.000Z';
+type State = ReturnType<typeof reducer>;
+const stateWith = (data: Activity[]): State => ({
+  data,
+  loading: false,
+  error: null,
+});
+const emptyState = stateWith([]);
+const byId = (state: State, id: string) =>
+  state.data.find(activity => activity.id === id);
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date(NOW) });
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+describe('initial state', () => {
+  it('starts empty, idle, and without an error', () => {
+    expect(reducer(undefined, { type: '@@INIT' })).toEqual(emptyState);
+  });
+});
+
+describe('addActivity', () => {
+  it('appends the activity and stamps updated_at with the current time', () => {
+    const next = reducer(stateWith([benchPress()]), addActivity(morningRun()));
+    expect(next.data.map(a => a.id)).toEqual(['bench', 'run']);
+    expect(byId(next, 'run')).toEqual({ ...morningRun(), updated_at: NOW });
+  });
+
+  it('works from an empty state', () => {
+    expect(reducer(emptyState, addActivity(benchPress())).data).toHaveLength(1);
+  });
+});
+
+describe('updateActivity', () => {
+  it('replaces the matching activity and refreshes updated_at', () => {
+    const next = reducer(
+      stateWith(seedWeek()),
+      updateActivity({ ...benchPress(), name: 'Incline Bench' })
+    );
+    expect(byId(next, 'bench')).toMatchObject({
+      name: 'Incline Bench',
+      updated_at: NOW,
+    });
+    expect(byId(next, 'run')?.updated_at).toBe(SEED_TIMESTAMP);
+  });
+
+  it('ignores an unknown id', () => {
+    const state = stateWith(seedWeek());
+    expect(reducer(state, updateActivity(makeActivity('missing')))).toBe(state);
+  });
+
+  it('is a no-op on an empty state', () => {
+    expect(reducer(emptyState, updateActivity(benchPress()))).toBe(emptyState);
+  });
+});
+
+describe('batchUpdateActivities', () => {
+  it('updates every known activity with one shared timestamp and skips unknown ids', () => {
+    const next = reducer(
+      stateWith(seedWeek()),
+      batchUpdateActivities([
+        { ...benchPress(), completed: true },
+        { ...legDay(), notes: 'Belt on' },
+        makeActivity('missing'),
+      ])
+    );
+    expect(byId(next, 'bench')).toMatchObject({
+      completed: true,
+      updated_at: NOW,
+    });
+    expect(byId(next, 'legs')).toMatchObject({
+      notes: 'Belt on',
+      updated_at: NOW,
+    });
+    expect(byId(next, 'missing')).toBeUndefined();
+    expect(next.data).toHaveLength(seedWeek().length);
+  });
+
+  it('leaves state untouched for an empty batch', () => {
+    const state = stateWith(seedWeek());
+    expect(reducer(state, batchUpdateActivities([]))).toBe(state);
+  });
+});
+
+describe('applyCoachCalendarPatch', () => {
+  it('replaces in place, removes, and appends new activities', () => {
+    const next = reducer(
+      stateWith([benchPress(), morningRun(), legDay()]),
+      applyCoachCalendarPatch({
+        remove: ['run'],
+        upsert: [
+          { ...legDay(), name: 'Front Squat' },
+          makeActivity('new', { name: 'Coach Plan' }),
+        ],
+      })
+    );
+    expect(next.data.map(a => a.id)).toEqual(['bench', 'legs', 'new']);
+    expect(byId(next, 'legs')).toMatchObject({
+      name: 'Front Squat',
+      updated_at: NOW,
+    });
+    expect(byId(next, 'new')?.updated_at).toBe(NOW);
+    expect(byId(next, 'bench')?.updated_at).toBe(SEED_TIMESTAMP);
+  });
+
+  it('keeps an activity that is both removed and upserted', () => {
+    const next = reducer(
+      stateWith([benchPress()]),
+      applyCoachCalendarPatch({
+        remove: ['bench'],
+        upsert: [{ ...benchPress(), name: 'Kept' }],
+      })
+    );
+    expect(next.data).toEqual([
+      { ...benchPress(), name: 'Kept', updated_at: NOW },
+    ]);
+  });
+
+  it('ignores unknown removals and appends upserts to an empty state', () => {
+    const next = reducer(
+      emptyState,
+      applyCoachCalendarPatch({ remove: ['missing'], upsert: [benchPress()] })
+    );
+    expect(next.data.map(a => a.id)).toEqual(['bench']);
+  });
+});
+
+describe('deleteActivity', () => {
+  it('removes a standalone activity', () => {
+    const next = reducer(stateWith(seedWeek()), deleteActivity('run'));
+    expect(byId(next, 'run')).toBeUndefined();
+    expect(next.data).toHaveLength(seedWeek().length - 1);
+  });
+
+  it('dissolves a two-activity superset when one member is deleted', () => {
+    const next = reducer(stateWith(supersetPair()), deleteActivity('row'));
+    const curl = byId(next, 'curl');
+    expect(curl).not.toHaveProperty('supersetId');
+    expect(curl).not.toHaveProperty('supersetPosition');
+    expect(curl?.updated_at).toBe(NOW);
+  });
+
+  it('renumbers the remaining members of a larger superset', () => {
+    const next = reducer(stateWith(triset()), deleteActivity('press'));
+    expect(
+      next.data.map(a => [a.id, a.supersetId, a.supersetPosition])
+    ).toEqual([
+      ['raise', TRISET_ID, 1],
+      ['dip', TRISET_ID, 2],
+    ]);
+  });
+
+  it('ignores an unknown id and an empty state', () => {
+    const state = stateWith(seedWeek());
+    expect(reducer(state, deleteActivity('missing')).data).toEqual(state.data);
+    expect(reducer(emptyState, deleteActivity('bench')).data).toEqual([]);
+  });
+});
+
+describe('deleteActivitiesForDate', () => {
+  it('removes only the activities on that date', () => {
+    const next = reducer(
+      stateWith(seedWeek()),
+      deleteActivitiesForDate(SEED_DATE)
+    );
+    expect(next.data.map(a => a.id)).toEqual(['legs']);
+  });
+
+  it('keeps everything when no activity matches', () => {
+    const next = reducer(
+      stateWith(seedWeek()),
+      deleteActivitiesForDate('1999-01-01')
+    );
+    expect(next.data).toHaveLength(seedWeek().length);
+  });
+});
+
+describe('setActivities and clearAllActivities', () => {
+  it('replaces the whole list as given, without touching timestamps', () => {
+    const next = reducer(stateWith([benchPress()]), setActivities([legDay()]));
+    expect(next.data).toEqual([legDay()]);
+  });
+
+  it('clears all activities', () => {
+    expect(reducer(stateWith(seedWeek()), clearAllActivities()).data).toEqual(
+      []
+    );
+  });
+});
+
+describe('mark week complete / incomplete', () => {
+  it('marks only activities on the given dates complete', () => {
+    const next = reducer(
+      stateWith(seedWeek()),
+      markAllActivitiesCompleteForWeek([SEED_DATE])
+    );
+    expect(
+      next.data.filter(a => a.date === SEED_DATE).every(a => a.completed)
+    ).toBe(true);
+    expect(byId(next, 'legs')).toEqual(legDay());
+    expect(byId(next, 'bench')?.updated_at).toBe(NOW);
+  });
+
+  it('marks only activities on the given dates incomplete', () => {
+    const done = seedWeek().map(a => ({ ...a, completed: true }));
+    const next = reducer(
+      stateWith(done),
+      markAllActivitiesIncompleteForWeek([OTHER_DATE])
+    );
+    expect(byId(next, 'legs')?.completed).toBe(false);
+    expect(byId(next, 'bench')?.completed).toBe(true);
+  });
+
+  it('changes nothing for an empty week', () => {
+    const next = reducer(
+      stateWith(seedWeek()),
+      markAllActivitiesCompleteForWeek([])
+    );
+    expect(next.data).toEqual(seedWeek());
+  });
+});
+
+describe('reorderActivities', () => {
+  it('assigns order by position and skips unknown ids', () => {
+    const next = reducer(
+      stateWith(seedWeek()),
+      reorderActivities({
+        date: SEED_DATE,
+        orderedIds: ['run', 'missing', 'bench'],
+      })
+    );
+    expect(byId(next, 'run')?.order).toBe(0);
+    expect(byId(next, 'bench')?.order).toBe(2);
+    expect(byId(next, 'row')?.order).toBe(2); // untouched fixture value
+  });
+});
+
+describe('createSuperset', () => {
+  it('groups the activities under one new id with 1-based positions', () => {
+    const next = reducer(
+      stateWith([benchPress(), morningRun()]),
+      createSuperset({ activityIds: ['run', 'bench'] })
+    );
+    const run = byId(next, 'run');
+    const bench = byId(next, 'bench');
+    expect(run?.supersetId).toMatch(/^superset-/);
+    expect(bench?.supersetId).toBe(run?.supersetId);
+    expect(run?.supersetPosition).toBe(1);
+    expect(bench?.supersetPosition).toBe(2);
+  });
+
+  it('requires at least two activities', () => {
+    const state = stateWith([benchPress()]);
+    expect(reducer(state, createSuperset({ activityIds: ['bench'] }))).toBe(
+      state
+    );
+    expect(reducer(state, createSuperset({ activityIds: [] }))).toBe(state);
+  });
+
+  // BUG: ids are counted before they are resolved, so one real activity plus
+  // one stale/unknown id produces a "superset" with a single member.
+  it.failing(
+    'does not create a one-member superset when an id is unknown',
+    () => {
+      const next = reducer(
+        stateWith([benchPress()]),
+        createSuperset({ activityIds: ['bench', 'missing'] })
+      );
+      expect(byId(next, 'bench')?.supersetId).toBeUndefined();
+    }
+  );
+});
+
+describe('addToSuperset', () => {
+  it('appends the activity at the next position', () => {
+    const next = reducer(
+      stateWith([...supersetPair(), benchPress()]),
+      addToSuperset({ supersetId: SUPERSET_ID, activityId: 'bench' })
+    );
+    expect(byId(next, 'bench')).toMatchObject({
+      supersetId: SUPERSET_ID,
+      supersetPosition: 3,
+      updated_at: NOW,
+    });
+  });
+
+  it('ignores an unknown activity', () => {
+    const state = stateWith(supersetPair());
+    expect(
+      reducer(
+        state,
+        addToSuperset({ supersetId: SUPERSET_ID, activityId: 'missing' })
+      )
+    ).toBe(state);
+  });
+});
+
+describe('removeFromSuperset', () => {
+  it('dissolves a pair when one member leaves', () => {
+    const next = reducer(stateWith(supersetPair()), removeFromSuperset('row'));
+    for (const activity of next.data) {
+      expect(activity.supersetId).toBeUndefined();
+      expect(activity.supersetPosition).toBeUndefined();
+      expect(activity.updated_at).toBe(NOW);
+    }
+  });
+
+  it('renumbers the remaining members of a triset', () => {
+    const next = reducer(stateWith(triset()), removeFromSuperset('raise'));
+    expect(byId(next, 'raise')?.supersetId).toBeUndefined();
+    expect(byId(next, 'press')?.supersetPosition).toBe(1);
+    expect(byId(next, 'dip')?.supersetPosition).toBe(2);
+  });
+
+  it('ignores activities that are unknown or not in a superset', () => {
+    const state = stateWith([benchPress(), ...supersetPair()]);
+    expect(reducer(state, removeFromSuperset('bench'))).toBe(state);
+    expect(reducer(state, removeFromSuperset('missing'))).toBe(state);
+  });
+});
+
+describe('breakSuperset', () => {
+  it('clears grouping from every member and leaves others alone', () => {
+    const next = reducer(
+      stateWith([...supersetPair(), ...triset()]),
+      breakSuperset(SUPERSET_ID)
+    );
+    expect(byId(next, 'row')?.supersetId).toBeUndefined();
+    expect(byId(next, 'curl')?.supersetPosition).toBeUndefined();
+    expect(byId(next, 'press')?.supersetId).toBe(TRISET_ID);
+  });
+
+  it('changes nothing for an unknown superset', () => {
+    const state = stateWith(supersetPair());
+    expect(reducer(state, breakSuperset('missing'))).toBe(state);
+  });
+});
+
+describe('swapSupersetOrder', () => {
+  it('swaps the two positions', () => {
+    const next = reducer(
+      stateWith(supersetPair()),
+      swapSupersetOrder({ supersetId: SUPERSET_ID, id1: 'row', id2: 'curl' })
+    );
+    expect(byId(next, 'row')?.supersetPosition).toBe(2);
+    expect(byId(next, 'curl')?.supersetPosition).toBe(1);
+  });
+
+  it('ignores the swap when either id is unknown', () => {
+    const state = stateWith(supersetPair());
+    expect(
+      reducer(
+        state,
+        swapSupersetOrder({
+          supersetId: SUPERSET_ID,
+          id1: 'row',
+          id2: 'missing',
+        })
+      )
+    ).toBe(state);
+  });
+});
+
+describe('loadActivitiesFromStorage', () => {
+  beforeEach(async () => {
+    jest.useRealTimers();
+    await AsyncStorage.clear();
+  });
+
+  it('sets loading while pending and clears a previous error', () => {
+    const next = reducer(
+      { ...emptyState, error: 'old' },
+      { type: loadActivitiesFromStorage.pending.type }
+    );
+    expect(next).toMatchObject({ loading: true, error: null });
+  });
+
+  it('loads saved activities into the store', async () => {
+    await AsyncStorage.setItem('activities', JSON.stringify(seedWeek()));
+    const store = createTestStore();
+    await store.dispatch(loadActivitiesFromStorage());
+    expect(store.getState().activities).toEqual({
+      data: seedWeek(),
+      loading: false,
+      error: null,
+    });
+  });
+
+  it('resolves to an empty list when storage is empty', async () => {
+    const store = createTestStore([benchPress()]);
+    await store.dispatch(loadActivitiesFromStorage());
+    expect(store.getState().activities.data).toEqual([]);
+  });
+
+  it('falls back to an empty list when storage fails', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error('disk'));
+    const store = createTestStore();
+    await store.dispatch(loadActivitiesFromStorage());
+    expect(store.getState().activities).toMatchObject({
+      data: [],
+      loading: false,
+    });
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('records the rejection message, with a default', () => {
+    const loading = { ...emptyState, loading: true };
+    expect(
+      reducer(loading, {
+        type: loadActivitiesFromStorage.rejected.type,
+        error: { message: 'boom' },
+      })
+    ).toMatchObject({ loading: false, error: 'boom' });
+    expect(
+      reducer(loading, {
+        type: loadActivitiesFromStorage.rejected.type,
+        error: {},
+      })
+    ).toMatchObject({ error: 'Failed to load activities' });
+  });
+});

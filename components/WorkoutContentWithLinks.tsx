@@ -156,3 +156,4 @@ export const WorkoutContentWithLinks = React.memo(
     );
   }
 );
+WorkoutContentWithLinks.displayName = 'WorkoutContentWithLinks';

@@ -5,11 +5,19 @@ on:
     branches: ['main']
 
 jobs:
+  # Gate: every push to main ships to the App Store, so lint, type-check and
+  # tests must pass before a production build starts.
+  checks:
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - run: npm run ci
   # build_android:
   #   type: build
   #   params:
   #     platform: android
   build_ios:
+    needs: [checks]
     type: build
     params:
       platform: ios
