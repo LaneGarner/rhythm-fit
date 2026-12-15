@@ -60,7 +60,7 @@ import {
 import { buildCoachActivityContext } from '../services/coachAnalyticsService';
 import { createActivitiesFromRequest, moveCoachWorkout } from '../services/activityScheduler';
 import { previewCoachCalendar, type CalendarPatch } from '../services/coachCalendar';
-import { applyCoachCalendarPatch } from '../redux/activitySlice';
+import { applyCoachCalendarChange } from '../services/coachCalendarChange';
 import { AppDispatch, RootState, store } from '../redux/store';
 import { useTheme } from '../theme/ThemeContext';
 import { useTabBarInset } from '../hooks/useTabBarInset';
@@ -129,24 +129,19 @@ export default function CoachScreen({ navigation, route }: any) {
   const [calendarUndo, setCalendarUndo] = useState<CalendarPatch>();
 
   const applyCalendarChange = (patch: CalendarPatch) => {
-    const live = new Map(store.getState().activities.data.map(activity => [activity.id, activity]));
-    const previousIds = new Set(patch.before.map(activity => activity.id));
-    if (patch.before.some(activity => live.get(activity.id) !== activity) ||
-        patch.after.some(activity => !previousIds.has(activity.id) && live.has(activity.id))) {
-      Alert.alert('Calendar changed', 'Review your calendar before trying again.');
+    const result = applyCoachCalendarChange(store, patch);
+    if (!result.applied) {
+      Alert.alert(
+        'Calendar changed',
+        'Review your calendar before trying again.'
+      );
       setCalendarPreview(undefined);
       setCalendarUndo(undefined);
       return;
     }
 
-    const afterIds = new Set(patch.after.map(activity => activity.id));
-    store.dispatch(applyCoachCalendarPatch({
-      remove: patch.before.filter(activity => !afterIds.has(activity.id)).map(activity => activity.id),
-      upsert: patch.after,
-    }));
-    const saved = store.getState().activities.data.filter(activity => afterIds.has(activity.id));
     setCalendarPreview(undefined);
-    setCalendarUndo(patch === calendarUndo ? undefined : { before: saved, after: patch.before, preview: [] });
+    setCalendarUndo(patch === calendarUndo ? undefined : result.undo);
   };
 
   const [inputText, setInputText] = useState('');

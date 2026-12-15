@@ -10,6 +10,7 @@ import {
   benchPress,
   legDay,
   makeActivity,
+  makeSet,
   morningRun,
   OTHER_DATE,
   SEED_DATE,
@@ -19,6 +20,7 @@ import {
   TRISET_ID,
 } from '../fixtures/activities';
 import { makeSession } from '../fixtures/users';
+import { installFetch } from '../test-utils/fetch';
 import { createTestStore } from '../test-utils/store';
 
 // The real queue (AsyncStorage-backed) is used; only the network flush is
@@ -32,7 +34,14 @@ jest.mock('../../services/syncService', () => {
     flushPendingSync: jest.fn(),
   };
 });
+jest.mock('../../config/api', () => ({
+  API_URL: 'https://api.rhythm.test',
+  getApiEndpoint: (path: string) => `https://api.rhythm.test${path}`,
+}));
 const flush = jest.mocked(flushPendingSync);
+const realFlush: typeof flushPendingSync = jest.requireActual(
+  '../../services/syncService'
+).flushPendingSync;
 const addMany = jest.mocked(addManyToPendingSync);
 /** The batch handed to the queue by the most recent call. */
 const lastBatch = () => addMany.mock.calls.at(-1)?.[0] ?? [];
@@ -47,6 +56,35 @@ async function queue(): Promise<Queued[]> {
   );
 }
 const ids = (items: { id: string }[]) => items.map(item => item.id).sort();
+
+type Uploaded = Omit<Queued, 'supersetId' | 'supersetPosition'> & {
+  supersetId?: string | null;
+  supersetPosition?: number | null;
+};
+/** What clears both superset columns on the server. */
+const NO_SUPERSET = { supersetId: null, supersetPosition: null };
+/**
+ * Uploads the queue with the real uploader (fake fetch) and returns the
+ * POSTed entry for each id, in the order given.
+ */
+async function uploaded(...activityIds: string[]) {
+  const { requests } = installFetch(request => {
+    const { activities } = request.body as { activities: unknown[] };
+    return {
+      body: {
+        synced: activities.length,
+        conflicts: [],
+        serverActivities: [],
+        syncTime: NOW,
+      },
+    };
+  });
+  expect(await realFlush(TOKEN)).toBe(true);
+  const sent = requests.flatMap(
+    request => (request.body as { activities: Uploaded[] }).activities
+  );
+  return activityIds.map(id => sent.find(entry => entry.id === id));
+}
 
 function signedInStore(activities: Activity[] = [benchPress()]) {
   setSyncAuth(TOKEN, true);
@@ -162,6 +200,63 @@ describe('what each action queues', () => {
     expect(plan?.deleted_at).toBeUndefined();
   });
 
+  // Regression: the reducer keeps an id that is both removed and upserted,
+  // but the tombstone was queued first and the live copy was then dropped as
+  // a repeat, so the server deleted an activity the app kept.
+  it('applyCoachCalendarPatch queues the live copy of an id both removed and upserted', async () => {
+    const store = signedInStore([benchPress(), morningRun()]);
+    store.dispatch(
+      slice.applyCoachCalendarPatch({
+        remove: ['bench', 'run'],
+        upsert: [{ ...benchPress(), name: 'Kept' }],
+      })
+    );
+    expect(store.getState().activities.data.map(a => a.id)).toEqual(['bench']);
+    expect(batchIds().sort()).toEqual(['bench', 'run']);
+    const bench = lastBatch().find(a => a.id === 'bench');
+    expect(bench).toMatchObject({ name: 'Kept', updated_at: NOW });
+    expect(bench?.deleted_at).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(queued.find(a => a.id === 'bench')?.deleted_at).toBeUndefined();
+    expect(queued.find(a => a.id === 'run')?.deleted_at).toBe(NOW);
+  });
+
+  // Guard: a coach copy adds activities with new ids. Only the copies are
+  // queued, still grouped; the originals are untouched.
+  it('applyCoachCalendarPatch copying a pair queues only the grouped copies', async () => {
+    const store = signedInStore([...supersetPair(), benchPress()]);
+    const originals = store.getState().activities.data;
+    const COPY_ID = 'superset-copy';
+    const copies = supersetPair().map(a => ({
+      ...a,
+      id: `${a.id}-copy`,
+      date: OTHER_DATE,
+      supersetId: COPY_ID,
+    }));
+    store.dispatch(
+      slice.applyCoachCalendarPatch({ remove: [], upsert: copies })
+    );
+    expect(
+      lastBatch().map(a => [
+        a.id,
+        a.date,
+        a.supersetId,
+        a.supersetPosition,
+        a.deleted_at,
+      ])
+    ).toEqual([
+      ['row-copy', OTHER_DATE, COPY_ID, 1, undefined],
+      ['curl-copy', OTHER_DATE, COPY_ID, 2, undefined],
+    ]);
+    const state = store.getState().activities.data;
+    for (const original of originals) {
+      expect(state.find(a => a.id === original.id)).toBe(original);
+    }
+    await jest.advanceTimersByTimeAsync(0);
+    expect(ids(await queue())).toEqual(['curl-copy', 'row-copy']);
+  });
+
   it('week completion queues only that week, with the new completion state', async () => {
     const store = signedInStore([benchPress(), legDay()]);
     store.dispatch(slice.markAllActivitiesCompleteForWeek([OTHER_DATE]));
@@ -206,9 +301,16 @@ describe('what each action queues', () => {
       slice.addToSuperset({ supersetId: SUPERSET_ID, activityId: 'bench' })
     );
     await jest.advanceTimersByTimeAsync(0);
-    expect(await queue()).toEqual([
-      expect.objectContaining({ id: 'bench', supersetPosition: 3 }),
-    ]);
+    // 'bench' leaves the bench/run pair, so 'run' dissolves and is queued too.
+    const added = await queue();
+    expect(added).toHaveLength(2);
+    expect(ids(added)).toEqual(['bench', 'run']);
+    expect(added.find(a => a.id === 'bench')).toMatchObject({
+      id: 'bench',
+      supersetPosition: 3,
+    });
+    const [dissolved] = await uploaded('run');
+    expect(dissolved).toMatchObject(NO_SUPERSET);
 
     await AsyncStorage.clear();
     store.dispatch(
@@ -222,31 +324,55 @@ describe('what each action queues', () => {
     expect(ids(await queue())).toEqual(['curl', 'row']);
 
     await AsyncStorage.clear();
-    // Move the clock past the earlier edits. breakSuperset queues every
-    // activity edited in the last second (a heuristic), so members are only
-    // queued if the reducer stamps them with the new time.
+    // Move the clock past the earlier edits, so the reducer's and the
+    // middleware's timestamps show that each old member was stamped and
+    // queued by breakSuperset itself.
     const breakTime = new Date(Date.parse(NOW) + 5000).toISOString();
     jest.setSystemTime(Date.parse(breakTime));
     store.dispatch(slice.breakSuperset(SUPERSET_ID));
     await jest.advanceTimersByTimeAsync(0);
     const broken = await queue();
+    expect(ids(broken)).toEqual(['bench', 'curl', 'row']);
     const state = store.getState().activities.data;
-    for (const id of ['bench', 'curl', 'row']) {
+    const sent = await uploaded('bench', 'curl', 'row');
+    ['bench', 'curl', 'row'].forEach((id, index) => {
       expect(state.find(a => a.id === id)?.updated_at).toBe(breakTime);
       const member = broken.find(a => a.id === id);
       expect(member).toMatchObject({ id, updated_at: breakTime });
-      expect(member?.supersetId).toBeUndefined();
-      expect(member?.supersetPosition).toBeUndefined();
-    }
+      expect(sent[index]).toMatchObject({ id, ...NO_SUPERSET });
+    });
   });
 
   it('removeFromSuperset queues the removed activity without its grouping', async () => {
     const store = signedInStore(triset());
     store.dispatch(slice.removeFromSuperset('raise'));
     await jest.advanceTimersByTimeAsync(0);
-    expect(
-      (await queue()).find(a => a.id === 'raise')?.supersetId
-    ).toBeUndefined();
+    const [raise] = await uploaded('raise');
+    expect(raise).toMatchObject({ id: 'raise', ...NO_SUPERSET });
+  });
+
+  // Regression: a dissolved activity is stored without superset keys, and
+  // JSON drops absent keys. The backend leaves the columns unchanged when the
+  // keys are missing, so the server kept the old grouping.
+  it('a dissolved pair uploads explicit nulls while local state keeps no keys', async () => {
+    const store = signedInStore(supersetPair());
+    store.dispatch(slice.removeFromSuperset('row'));
+    await jest.advanceTimersByTimeAsync(0);
+
+    for (const activity of store.getState().activities.data) {
+      expect(activity).not.toHaveProperty('supersetId');
+      expect(activity).not.toHaveProperty('supersetPosition');
+    }
+    for (const entry of await queue()) {
+      expect(entry).not.toHaveProperty('supersetId');
+      expect(entry).not.toHaveProperty('supersetPosition');
+    }
+    const sent = await uploaded('row', 'curl');
+    expect(sent).toEqual([
+      expect.objectContaining({ id: 'row', ...NO_SUPERSET }),
+      expect.objectContaining({ id: 'curl', ...NO_SUPERSET }),
+    ]);
+    expect(await queue()).toEqual([]);
   });
 
   // Regression: a superset action the reducer ignores used to queue the
@@ -295,6 +421,21 @@ describe('what each action queues', () => {
     expect(batchIds()).toEqual(['run', 'bench']);
     await jest.advanceTimersByTimeAsync(0);
     expect(ids(await queue())).toEqual(['bench', 'run']);
+  });
+
+  // reorderActivities enqueues once per orderedIds entry, so a repeated id
+  // reaches the enqueueForSync guard (first entry wins).
+  it('reorderActivities queues a repeated id once', async () => {
+    const store = signedInStore([benchPress(), morningRun()]);
+    store.dispatch(
+      slice.reorderActivities({
+        date: SEED_DATE,
+        orderedIds: ['run', 'bench', 'run'],
+      })
+    );
+    expect(batchIds()).toEqual(['run', 'bench']);
+    const run = store.getState().activities.data.find(a => a.id === 'run');
+    expect(lastBatch()[0]).toMatchObject({ id: 'run', order: run?.order });
   });
 
   it('an action that resolves no activity writes and flushes nothing', async () => {
@@ -365,9 +506,10 @@ describe('what each action queues', () => {
     expect(ids(queued)).toEqual(['curl', 'row']);
     const curl = queued.find(a => a.id === 'curl');
     expect(curl).toMatchObject({ id: 'curl', updated_at: NOW });
-    expect(curl).not.toHaveProperty('supersetId');
-    expect(curl).not.toHaveProperty('supersetPosition');
     expect(curl?.deleted_at).toBeUndefined();
+    const [sentCurl] = await uploaded('curl');
+    expect(sentCurl).toMatchObject({ updated_at: NOW, ...NO_SUPERSET });
+    expect(sentCurl?.deleted_at).toBeUndefined();
   });
 
   it('removeFromSuperset of a triset member queues each renumbered survivor once', async () => {
@@ -385,7 +527,8 @@ describe('what each action queues', () => {
       supersetId: TRISET_ID,
       supersetPosition: 2,
     });
-    expect(queued.find(a => a.id === 'press')?.supersetId).toBeUndefined();
+    const [press] = await uploaded('press');
+    expect(press).toMatchObject(NO_SUPERSET);
   });
 
   it('deleteActivity of a triset member tombstones it and queues each renumbered survivor once', async () => {
@@ -424,9 +567,16 @@ describe('what each action queues', () => {
     expect(queued.find(a => a.id === 'row')?.deleted_at).toBe(NOW);
     const curl = queued.find(a => a.id === 'curl');
     expect(curl?.deleted_at).toBeUndefined();
-    expect(curl).not.toHaveProperty('supersetId');
-    expect(curl).not.toHaveProperty('supersetPosition');
     expect(store.getState().activities.data.map(a => a.id)).toEqual(['curl']);
+    const [sentCurl, sentRow] = await uploaded('curl', 'row');
+    expect(sentCurl).toMatchObject(NO_SUPERSET);
+    expect(sentCurl?.deleted_at).toBeUndefined();
+    // The tombstone is sent as stored, with its old grouping.
+    expect(sentRow).toMatchObject({
+      deleted_at: NOW,
+      supersetId: SUPERSET_ID,
+      supersetPosition: 1,
+    });
   });
 
   it('deleteActivity of an activity outside a superset queues only that activity', async () => {
@@ -491,11 +641,329 @@ describe('back-to-back dispatches queue in dispatch order', () => {
     await jest.advanceTimersByTimeAsync(0);
     const queued = await queue();
     expect(ids(queued)).toEqual(['dip', 'press', 'raise']);
-    for (const entry of queued) {
-      expect(entry).not.toHaveProperty('supersetId');
-      expect(entry).not.toHaveProperty('supersetPosition');
-    }
     expectQueueMatchesStore(queued, store, []);
+    for (const entry of await uploaded('dip', 'press', 'raise')) {
+      expect(entry).toMatchObject(NO_SUPERSET);
+    }
+  });
+});
+
+// F1: breakSuperset picked what to queue by "updated_at within the last
+// second", which missed members and swept in unrelated activities.
+describe('breakSuperset queues exactly the old members', () => {
+  it('does not queue an unrelated activity edited in the same second', async () => {
+    const store = signedInStore([benchPress(), ...supersetPair(), ...triset()]);
+    store.dispatch(slice.updateActivity({ ...benchPress(), name: 'Renamed' }));
+    addMany.mockClear();
+    store.dispatch(slice.breakSuperset(SUPERSET_ID));
+    expect(batchIds().sort()).toEqual(['curl', 'row']);
+    for (const member of lastBatch()) {
+      expect(member.deleted_at).toBeUndefined();
+    }
+    for (const member of await uploaded('curl', 'row')) {
+      expect(member).toMatchObject(NO_SUPERSET);
+      expect(member?.deleted_at).toBeUndefined();
+    }
+  });
+
+  it('queues every member even when over a second passes between the reducer and the middleware', async () => {
+    const store = signedInStore([...supersetPair(), benchPress()]);
+    // A slow subscriber (e.g. a heavy re-render) runs after the reducer and
+    // before the middleware reads the clock.
+    const unsubscribe = store.subscribe(() => {
+      jest.setSystemTime(Date.parse(NOW) + 2000);
+    });
+    store.dispatch(slice.breakSuperset(SUPERSET_ID));
+    unsubscribe();
+    expect(batchIds().sort()).toEqual(['curl', 'row']);
+  });
+
+  it('queues nothing for an unknown superset', async () => {
+    const store = signedInStore([benchPress(), ...supersetPair()]);
+    store.dispatch(slice.updateActivity({ ...benchPress(), name: 'Renamed' }));
+    addMany.mockClear();
+    store.dispatch(slice.breakSuperset('missing'));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(addMany).not.toHaveBeenCalled();
+  });
+});
+
+// F2: a coach patch or createSuperset can pull an activity out of its old
+// superset. The old superset's remaining members must be renumbered (or the
+// pair dissolved) and queued once with their stored state.
+describe('superset survivors of coach patches and createSuperset', () => {
+  it('a coach patch removing a pair member queues the dissolved survivor', async () => {
+    const store = signedInStore(supersetPair());
+    store.dispatch(
+      slice.applyCoachCalendarPatch({ remove: ['row'], upsert: [] })
+    );
+    expect(batchIds().sort()).toEqual(['curl', 'row']);
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(queued.find(a => a.id === 'row')?.deleted_at).toBe(NOW);
+    const curl = queued.find(a => a.id === 'curl');
+    expect(curl).toMatchObject({ id: 'curl', updated_at: NOW });
+    expect(curl?.deleted_at).toBeUndefined();
+    const [sentCurl] = await uploaded('curl');
+    expect(sentCurl).toMatchObject({ updated_at: NOW, ...NO_SUPERSET });
+    expect(sentCurl?.deleted_at).toBeUndefined();
+  });
+
+  it('a coach patch moving a pair member out of the pair queues the dissolved survivor', async () => {
+    const [row] = supersetPair();
+    const store = signedInStore(supersetPair());
+    store.dispatch(
+      slice.applyCoachCalendarPatch({
+        remove: [],
+        upsert: [
+          {
+            ...row,
+            date: OTHER_DATE,
+            supersetId: undefined,
+            supersetPosition: undefined,
+          },
+        ],
+      })
+    );
+    expect(batchIds().sort()).toEqual(['curl', 'row']);
+    for (const member of await uploaded('curl', 'row')) {
+      expect(member).toMatchObject(NO_SUPERSET);
+    }
+  });
+
+  it('a coach patch removing a triset member queues each renumbered survivor once', async () => {
+    const store = signedInStore([...triset(), benchPress()]);
+    store.dispatch(
+      slice.applyCoachCalendarPatch({ remove: ['press'], upsert: [] })
+    );
+    expect(batchIds().sort()).toEqual(['dip', 'press', 'raise']);
+    const batch = lastBatch();
+    expect(batch.find(a => a.id === 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+    });
+    expect(batch.find(a => a.id === 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+    });
+  });
+
+  // Guard (passes today): the shape CoachScreen really sends for a move.
+  it('a coach patch moving a whole pair queues each member once, still grouped', async () => {
+    const store = signedInStore(supersetPair());
+    store.dispatch(
+      slice.applyCoachCalendarPatch({
+        remove: [],
+        upsert: supersetPair().map(a => ({ ...a, date: OTHER_DATE })),
+      })
+    );
+    expect(batchIds().sort()).toEqual(['curl', 'row']);
+    expect(
+      lastBatch().map(a => [a.id, a.supersetId, a.supersetPosition])
+    ).toEqual([
+      ['row', SUPERSET_ID, 1],
+      ['curl', SUPERSET_ID, 2],
+    ]);
+  });
+
+  it('createSuperset taking a pair member queues the dissolved survivor', async () => {
+    const store = signedInStore([...supersetPair(), benchPress()]);
+    store.dispatch(slice.createSuperset({ activityIds: ['row', 'bench'] }));
+    expect(batchIds().sort()).toEqual(['bench', 'curl', 'row']);
+    const [curl] = await uploaded('curl');
+    expect(curl).toMatchObject(NO_SUPERSET);
+  });
+
+  it('createSuperset taking a triset member queues each renumbered survivor once', async () => {
+    const store = signedInStore([...triset(), benchPress()]);
+    store.dispatch(slice.createSuperset({ activityIds: ['press', 'bench'] }));
+    expect(batchIds().sort()).toEqual(['bench', 'dip', 'press', 'raise']);
+    const batch = lastBatch();
+    expect(batch.find(a => a.id === 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+    });
+    expect(batch.find(a => a.id === 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+    });
+  });
+
+  // Guard: an edit that keeps the member in its superset leaves the others
+  // untouched, so nothing is repaired and nothing else is queued.
+  it('a coach patch editing a triset member in place queues only that member', async () => {
+    const [press] = triset();
+    const store = signedInStore(triset());
+    const [, raiseBefore, dipBefore] = store.getState().activities.data;
+    store.dispatch(
+      slice.applyCoachCalendarPatch({
+        remove: [],
+        upsert: [{ ...press, sets: [makeSet('press-1'), makeSet('press-2')] }],
+      })
+    );
+    expect(batchIds()).toEqual(['press']);
+    expect(lastBatch()[0]).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+    });
+    expect(lastBatch()[0].sets).toHaveLength(2);
+    const [, raiseAfter, dipAfter] = store.getState().activities.data;
+    expect(raiseAfter).toBe(raiseBefore);
+    expect(dipAfter).toBe(dipBefore);
+  });
+
+  it('createSuperset of two triset members dissolves the third and queues each once', async () => {
+    const store = signedInStore(triset());
+    store.dispatch(slice.createSuperset({ activityIds: ['press', 'raise'] }));
+    expect(batchIds()).toEqual(['press', 'raise', 'dip']);
+    const [press, raise] = lastBatch();
+    expect(press.supersetId).toEqual(expect.any(String));
+    expect(press.supersetId).not.toBe(TRISET_ID);
+    expect(press).toMatchObject({ supersetPosition: 1 });
+    expect(raise).toMatchObject({
+      supersetId: press.supersetId,
+      supersetPosition: 2,
+    });
+    const dip = store.getState().activities.data.find(a => a.id === 'dip');
+    expect(dip).not.toHaveProperty('supersetId');
+    expect(dip).not.toHaveProperty('supersetPosition');
+    const [sentDip] = await uploaded('dip');
+    expect(sentDip).toMatchObject(NO_SUPERSET);
+  });
+
+  it('createSuperset across a pair and a triset repairs both and queues each once', async () => {
+    const store = signedInStore([...supersetPair(), ...triset()]);
+    store.dispatch(slice.createSuperset({ activityIds: ['row', 'press'] }));
+    expect(batchIds()).toEqual(['row', 'press', 'curl', 'raise', 'dip']);
+    const batch = lastBatch();
+    const row = batch.find(a => a.id === 'row');
+    expect(row?.supersetId).not.toBe(SUPERSET_ID);
+    expect(row?.supersetId).not.toBe(TRISET_ID);
+    expect(batch.find(a => a.id === 'press')).toMatchObject({
+      supersetId: row?.supersetId,
+      supersetPosition: 2,
+    });
+    expect(batch.find(a => a.id === 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+    });
+    expect(batch.find(a => a.id === 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+    });
+    const [curl] = await uploaded('curl');
+    expect(curl).toMatchObject(NO_SUPERSET);
+  });
+});
+
+// F3: addToSuperset of an activity that is already in another superset.
+describe('addToSuperset from another superset', () => {
+  it('queues the dissolved survivor of the old pair', async () => {
+    const store = signedInStore([...supersetPair(), ...triset()]);
+    store.dispatch(
+      slice.addToSuperset({ supersetId: TRISET_ID, activityId: 'row' })
+    );
+    expect(batchIds().sort()).toEqual(['curl', 'row']);
+    const batch = lastBatch();
+    expect(batch.find(a => a.id === 'row')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 4,
+    });
+    const [curl] = await uploaded('curl');
+    expect(curl).toMatchObject(NO_SUPERSET);
+  });
+
+  it('queues each renumbered survivor of the old triset once', async () => {
+    const store = signedInStore([...triset(), ...supersetPair()]);
+    store.dispatch(
+      slice.addToSuperset({ supersetId: SUPERSET_ID, activityId: 'press' })
+    );
+    expect(batchIds().sort()).toEqual(['dip', 'press', 'raise']);
+    const batch = lastBatch();
+    expect(batch.find(a => a.id === 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+    });
+    expect(batch.find(a => a.id === 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+    });
+  });
+});
+
+// F4: updates queued the action payload. An update for an activity that is
+// gone (or never existed) is ignored by the reducer, but a live copy was still
+// queued and replaced the pending tombstone, resurrecting it on the server.
+describe('updates queue the stored activity, never a missing one', () => {
+  it('updateActivity after a delete keeps the pending tombstone', async () => {
+    const store = signedInStore([benchPress(), morningRun()]);
+    store.dispatch(slice.deleteActivity('run'));
+    store.dispatch(
+      slice.updateActivity({ ...morningRun(), name: 'Late edit' })
+    );
+    await jest.advanceTimersByTimeAsync(0);
+    expect(addMany).toHaveBeenCalledTimes(1);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['run']);
+    expect(queued[0].deleted_at).toBe(NOW);
+    expect(queued[0].name).toBe('Morning Run');
+  });
+
+  it('updateActivity of an unknown id queues nothing', async () => {
+    const store = signedInStore([benchPress()]);
+    store.dispatch(slice.updateActivity(makeActivity('ghost')));
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(addMany).not.toHaveBeenCalled();
+    expect(await queue()).toEqual([]);
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  // Guard (passes today, since the reducer stores the payload as is).
+  it('updateActivity of a known id queues the stored version', async () => {
+    const store = signedInStore([benchPress()]);
+    store.dispatch(slice.updateActivity({ ...benchPress(), name: 'Renamed' }));
+    const stored = store.getState().activities.data[0];
+    expect(lastBatch()).toEqual([
+      { ...stored, updated_at: NOW, deleted_at: undefined },
+    ]);
+  });
+
+  it('batchUpdateActivities after a delete keeps the tombstone and queues only stored activities', async () => {
+    const store = signedInStore([benchPress(), morningRun()]);
+    store.dispatch(slice.deleteActivity('run'));
+    store.dispatch(
+      slice.batchUpdateActivities([
+        { ...benchPress(), completed: true },
+        { ...morningRun(), completed: true },
+        makeActivity('ghost'),
+      ])
+    );
+    expect(batchIds()).toEqual(['bench']);
+    expect(lastBatch()[0]).toMatchObject({ id: 'bench', completed: true });
+    await jest.advanceTimersByTimeAsync(0);
+    const queued = await queue();
+    expect(ids(queued)).toEqual(['bench', 'run']);
+    expect(queued.find(a => a.id === 'run')?.deleted_at).toBe(NOW);
+  });
+
+  it('batchUpdateActivities of only unknown ids queues nothing', async () => {
+    const store = signedInStore([benchPress()]);
+    store.dispatch(slice.batchUpdateActivities([makeActivity('ghost')]));
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(addMany).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  it('batchUpdateActivities with a repeated id queues the stored version once', async () => {
+    const store = signedInStore([benchPress()]);
+    store.dispatch(
+      slice.batchUpdateActivities([
+        { ...benchPress(), name: 'First' },
+        { ...benchPress(), name: 'Second' },
+      ])
+    );
+    expect(batchIds()).toEqual(['bench']);
+    expect(lastBatch()[0].name).toBe('Second');
   });
 });
 

@@ -122,3 +122,34 @@ export function previewCoachCalendar(
 
   return { before: [...before.values()], after: [...after.values()], preview };
 }
+
+/** The applyCoachCalendarPatch payload that turns `before` into `after`. */
+export function calendarPatchPayload(patch: CalendarPatch) {
+  const afterIds = new Set(patch.after.map(activity => activity.id));
+  return {
+    remove: patch.before
+      .filter(activity => !afterIds.has(activity.id))
+      .map(activity => activity.id),
+    upsert: patch.after,
+  };
+}
+
+/**
+ * The patch that undoes a change from `previous` to `next` (the stored
+ * activities before and after a dispatch). It restores the previous version
+ * of every activity the change touched, including superset members the
+ * reducer renumbered or dissolved on other dates, and removes the activities
+ * it added. Unchanged activities keep their identity in Redux state.
+ */
+export function buildCalendarUndo(
+  previous: readonly Activity[],
+  next: readonly Activity[]
+): CalendarPatch {
+  const prior = new Map(previous.map(activity => [activity.id, activity]));
+  const current = new Map(next.map(activity => [activity.id, activity]));
+  return {
+    before: next.filter(activity => prior.get(activity.id) !== activity),
+    after: previous.filter(activity => current.get(activity.id) !== activity),
+    preview: [],
+  };
+}

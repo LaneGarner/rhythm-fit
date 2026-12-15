@@ -99,32 +99,78 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
 
     const queued: (Activity & { updated_at: string; deleted_at?: string })[] =
       [];
+    // An activity is queued at most once per batch, and a deletion always
+    // wins: a live entry or tombstone after a tombstone is dropped, and
+    // otherwise the first entry wins. The branch where a tombstone replaces
+    // an earlier live entry for the same id (in place) is defensive: no
+    // current action queues a live entry before a tombstone for one id.
+    const queuedIndex = new Map<string, number>();
     const enqueueForSync = (activity: Activity, deleted = false) => {
+      const index = queuedIndex.get(activity.id);
+      if (index !== undefined && (!deleted || queued[index].deleted_at)) {
+        return;
+      }
       const now = new Date().toISOString();
-      queued.push({
+      const entry = {
         ...activity,
         updated_at: now,
         deleted_at: deleted ? now : undefined,
-      });
+      };
+      if (index === undefined) {
+        queuedIndex.set(activity.id, queued.length);
+        queued.push(entry);
+      } else {
+        queued[index] = entry;
+      }
     };
 
-    // The other members of the superset `activityId` belonged to before this
-    // action. Their post-reducer versions are returned, so renumbered or
-    // dissolved members upload their new state, and an activity the action
-    // deleted is never returned (it is absent from `state`).
-    const formerSupersetMates = (activityId: string): Activity[] => {
-      const previousActivities = previousState.activities.data as Activity[];
-      const supersetId = previousActivities.find(
-        a => a.id === activityId
-      )?.supersetId;
-      if (!supersetId) return [];
-      const mateIds = new Set(
-        previousActivities
-          .filter(a => a.supersetId === supersetId && a.id !== activityId)
+    // The post-reducer version of each id still in state, once per id, in
+    // state order. Ids the action deleted (or that never existed) are absent.
+    const storedActivities = (ids: Iterable<string>): Activity[] => {
+      const wanted = new Set(ids);
+      return (state.activities.data as Activity[]).filter(a =>
+        wanted.has(a.id)
+      );
+    };
+    // The post-reducer versions of the activities that had `supersetId`
+    // before this action.
+    const previousSupersetMembers = (supersetId: string): Activity[] =>
+      storedActivities(
+        (previousState.activities.data as Activity[])
+          .filter(a => a.supersetId === supersetId)
           .map(a => a.id)
       );
-      return (state.activities.data as Activity[]).filter(a =>
-        mateIds.has(a.id)
+
+    // The other members of the supersets that `activityIds` left in this
+    // action (deleted, or now in no or another superset). Their post-reducer
+    // versions are returned, so renumbered or dissolved members upload their
+    // new state, and an activity the action deleted is never returned (it is
+    // absent from `state`).
+    const formerSupersetMates = (activityIds: Iterable<string>): Activity[] => {
+      const ids = new Set(activityIds);
+      const previous = previousState.activities.data as Activity[];
+      const current = new Map(
+        (state.activities.data as Activity[]).map(a => [a.id, a])
+      );
+      const leftSupersets = new Set<string>();
+      for (const a of previous) {
+        if (
+          ids.has(a.id) &&
+          a.supersetId &&
+          current.get(a.id)?.supersetId !== a.supersetId
+        ) {
+          leftSupersets.add(a.supersetId);
+        }
+      }
+      return storedActivities(
+        previous
+          .filter(
+            a =>
+              !ids.has(a.id) &&
+              a.supersetId !== undefined &&
+              leftSupersets.has(a.supersetId)
+          )
+          .map(a => a.id)
       );
     };
 
@@ -141,11 +187,18 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
         const activity = action.payload as Activity;
         enqueueForSync(activity);
       } else if (action.type === 'activities/updateActivity') {
-        const activity = action.payload as Activity;
-        enqueueForSync(activity);
+        // Queue what the reducer stored. An update of a deleted or unknown
+        // activity is ignored by the reducer and must not queue a live copy
+        // that would replace its tombstone.
+        const { id } = action.payload as Activity;
+        for (const activity of storedActivities([id])) {
+          enqueueForSync(activity);
+        }
       } else if (action.type === 'activities/batchUpdateActivities') {
         const updatedActivities = action.payload as Activity[];
-        for (const activity of updatedActivities) {
+        for (const activity of storedActivities(
+          updatedActivities.map(a => a.id)
+        )) {
           enqueueForSync(activity);
         }
       } else if (action.type === 'activities/applyCoachCalendarPatch') {
@@ -153,11 +206,21 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
           remove: string[];
           upsert: Activity[];
         };
-        const removed = new Set(remove);
+        // Tombstone only what the reducer removed. An id that is also
+        // upserted stays in state, and its live copy must be queued instead.
+        const kept = new Set(storedActivities(remove).map(a => a.id));
+        const removed = new Set(remove.filter(id => !kept.has(id)));
         for (const activity of previousState.activities.data as Activity[]) {
           if (removed.has(activity.id)) enqueueForSync(activity, true);
         }
-        for (const activity of upsert) enqueueForSync(activity);
+        const upsertIds = upsert.map(a => a.id);
+        for (const activity of storedActivities(upsertIds)) {
+          enqueueForSync(activity);
+        }
+        // The reducer renumbers or dissolves the supersets activities left.
+        for (const survivor of formerSupersetMates([...remove, ...upsertIds])) {
+          enqueueForSync(survivor);
+        }
       } else if (action.type === 'activities/deleteActivity') {
         const activityId = action.payload as string;
         const previousActivities = previousState.activities.data as Activity[];
@@ -173,7 +236,7 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
         };
         enqueueForSync(deletedActivity, true);
         // The reducer renumbers or dissolves the surviving members.
-        for (const survivor of formerSupersetMates(activityId)) {
+        for (const survivor of formerSupersetMates([activityId])) {
           enqueueForSync(survivor);
         }
       } else if (action.type === 'activities/deleteActivitiesForDate') {
@@ -221,6 +284,10 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
             enqueueForSync(activity);
           }
         }
+        // The reducer renumbers or dissolves the members' old supersets.
+        for (const survivor of formerSupersetMates(activityIds)) {
+          enqueueForSync(survivor);
+        }
       } else if (action.type === 'activities/addToSuperset') {
         if (unchanged) return result;
         // Sync the activity that was added
@@ -233,6 +300,10 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
         if (activity) {
           enqueueForSync(activity);
         }
+        // The reducer renumbers or dissolves the activity's old superset.
+        for (const survivor of formerSupersetMates([activityId])) {
+          enqueueForSync(survivor);
+        }
       } else if (action.type === 'activities/removeFromSuperset') {
         if (unchanged) return result;
         // Sync the removed activity and any remaining superset activities
@@ -243,20 +314,14 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
           enqueueForSync(activity);
         }
         // The reducer renumbers the remaining members, or dissolves a pair.
-        for (const survivor of formerSupersetMates(activityId)) {
+        for (const survivor of formerSupersetMates([activityId])) {
           enqueueForSync(survivor);
         }
       } else if (action.type === 'activities/breakSuperset') {
-        // Sync all activities that were in the superset
-        const activities = state.activities.data as Activity[];
-        // Find activities that just had their superset cleared
-        // (they won't have supersetId anymore but were just updated)
-        const recentlyUpdated = activities.filter(
-          a =>
-            a.updated_at &&
-            new Date().getTime() - new Date(a.updated_at).getTime() < 1000
-        );
-        for (const activity of recentlyUpdated) {
+        // Sync exactly the activities that were in the superset, with the
+        // superset fields the reducer cleared. An unknown id queues nothing.
+        const supersetId = action.payload as string;
+        for (const activity of previousSupersetMembers(supersetId)) {
           enqueueForSync(activity);
         }
       } else if (action.type === 'activities/swapSupersetOrder') {

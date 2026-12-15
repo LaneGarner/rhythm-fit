@@ -163,6 +163,90 @@ describe('applyCoachCalendarPatch', () => {
     );
     expect(next.data.map(a => a.id)).toEqual(['bench']);
   });
+
+  // F2: a patch that pulls one member out of a superset must leave the old
+  // superset valid, by the same rule as removeFromSuperset/deleteActivity.
+  it('removing a pair member dissolves the survivor', () => {
+    const next = reducer(
+      stateWith(supersetPair()),
+      applyCoachCalendarPatch({ remove: ['row'], upsert: [] })
+    );
+    const curl = byId(next, 'curl');
+    expect(curl).toMatchObject({ id: 'curl', updated_at: NOW });
+    expect(curl).not.toHaveProperty('supersetId');
+    expect(curl).not.toHaveProperty('supersetPosition');
+  });
+
+  it('removing a triset member renumbers the survivors', () => {
+    const next = reducer(
+      stateWith(triset()),
+      applyCoachCalendarPatch({ remove: ['press'], upsert: [] })
+    );
+    expect(
+      next.data.map(a => [a.id, a.supersetId, a.supersetPosition, a.updated_at])
+    ).toEqual([
+      ['raise', TRISET_ID, 1, NOW],
+      ['dip', TRISET_ID, 2, NOW],
+    ]);
+  });
+
+  it('an upsert that clears a pair member’s grouping dissolves the survivor', () => {
+    const [row] = supersetPair();
+    const next = reducer(
+      stateWith(supersetPair()),
+      applyCoachCalendarPatch({
+        remove: [],
+        upsert: [
+          {
+            ...row,
+            date: OTHER_DATE,
+            supersetId: undefined,
+            supersetPosition: undefined,
+          },
+        ],
+      })
+    );
+    expect(byId(next, 'row')?.supersetId).toBeUndefined();
+    expect(byId(next, 'curl')?.supersetId).toBeUndefined();
+    expect(byId(next, 'curl')?.supersetPosition).toBeUndefined();
+  });
+
+  it('an upsert that moves a triset member to another superset renumbers the old one', () => {
+    const [press] = triset();
+    const next = reducer(
+      stateWith([...triset(), ...supersetPair()]),
+      applyCoachCalendarPatch({
+        remove: [],
+        upsert: [{ ...press, supersetId: SUPERSET_ID, supersetPosition: 3 }],
+      })
+    );
+    expect(byId(next, 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+    });
+    expect(byId(next, 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+    });
+  });
+
+  // Guard (passes today): CoachScreen moves whole groups, which must stay
+  // intact and keep their positions.
+  it('moving every member of a pair keeps the pair intact', () => {
+    const next = reducer(
+      stateWith(supersetPair()),
+      applyCoachCalendarPatch({
+        remove: [],
+        upsert: supersetPair().map(a => ({ ...a, date: OTHER_DATE })),
+      })
+    );
+    expect(
+      next.data.map(a => [a.id, a.date, a.supersetId, a.supersetPosition])
+    ).toEqual([
+      ['row', OTHER_DATE, SUPERSET_ID, 1],
+      ['curl', OTHER_DATE, SUPERSET_ID, 2],
+    ]);
+  });
 });
 
 describe('deleteActivity', () => {
@@ -346,6 +430,37 @@ describe('createSuperset', () => {
     });
     expect(next.data).toHaveLength(2);
   });
+
+  // F2: taking a member from an existing superset must fix the old one.
+  it('taking a member from a pair dissolves the pair’s survivor', () => {
+    const next = reducer(
+      stateWith([...supersetPair(), benchPress()]),
+      createSuperset({ activityIds: ['row', 'bench'] })
+    );
+    expect(byId(next, 'row')?.supersetId).toBe(byId(next, 'bench')?.supersetId);
+    expect(byId(next, 'row')?.supersetId).not.toBe(SUPERSET_ID);
+    const curl = byId(next, 'curl');
+    expect(curl).toMatchObject({ id: 'curl', updated_at: NOW });
+    expect(curl).not.toHaveProperty('supersetId');
+    expect(curl).not.toHaveProperty('supersetPosition');
+  });
+
+  it('taking a member from a triset renumbers the triset’s survivors', () => {
+    const next = reducer(
+      stateWith([...triset(), benchPress()]),
+      createSuperset({ activityIds: ['press', 'bench'] })
+    );
+    expect(byId(next, 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+      updated_at: NOW,
+    });
+    expect(byId(next, 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+      updated_at: NOW,
+    });
+  });
 });
 
 describe('addToSuperset', () => {
@@ -369,6 +484,43 @@ describe('addToSuperset', () => {
         addToSuperset({ supersetId: SUPERSET_ID, activityId: 'missing' })
       )
     ).toBe(state);
+  });
+
+  // F3: moving a member out of another superset must fix the old one.
+  it('moving a pair member into a triset dissolves the pair’s survivor', () => {
+    const next = reducer(
+      stateWith([...supersetPair(), ...triset()]),
+      addToSuperset({ supersetId: TRISET_ID, activityId: 'row' })
+    );
+    expect(byId(next, 'row')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 4,
+    });
+    const curl = byId(next, 'curl');
+    expect(curl).toMatchObject({ id: 'curl', updated_at: NOW });
+    expect(curl).not.toHaveProperty('supersetId');
+    expect(curl).not.toHaveProperty('supersetPosition');
+  });
+
+  it('moving a triset member into a pair renumbers the triset’s survivors', () => {
+    const next = reducer(
+      stateWith([...triset(), ...supersetPair()]),
+      addToSuperset({ supersetId: SUPERSET_ID, activityId: 'press' })
+    );
+    expect(byId(next, 'press')).toMatchObject({
+      supersetId: SUPERSET_ID,
+      supersetPosition: 3,
+    });
+    expect(byId(next, 'raise')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 1,
+      updated_at: NOW,
+    });
+    expect(byId(next, 'dip')).toMatchObject({
+      supersetId: TRISET_ID,
+      supersetPosition: 2,
+      updated_at: NOW,
+    });
   });
 });
 

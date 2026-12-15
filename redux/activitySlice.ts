@@ -28,16 +28,60 @@ export const loadActivitiesFromStorage = createAsyncThunk(
   }
 );
 
+/**
+ * Restores the superset rule after members leave `supersetId`: the remaining
+ * members are renumbered 1..n in position order, or the superset dissolves
+ * (the last member loses its superset fields) when only one remains.
+ */
+function repairSuperset(data: Activity[], supersetId: string, now: string) {
+  const remaining = data.filter(a => a.supersetId === supersetId);
+
+  if (remaining.length === 1) {
+    const idx = data.findIndex(a => a.id === remaining[0].id);
+    const { supersetId: _, supersetPosition: __, ...rest } = data[idx];
+    data[idx] = { ...rest, updated_at: now };
+    return;
+  }
+
+  const sorted = [...remaining].sort(
+    (a, b) => (a.supersetPosition || 0) - (b.supersetPosition || 0)
+  );
+  sorted.forEach((act, index) => {
+    const idx = data.findIndex(a => a.id === act.id);
+    data[idx] = { ...data[idx], supersetPosition: index + 1, updated_at: now };
+  });
+}
+
 const activitySlice = createSlice({
   name: 'activities',
   initialState,
   reducers: {
-    applyCoachCalendarPatch(state, action: PayloadAction<{ remove: string[]; upsert: Activity[] }>) {
+    applyCoachCalendarPatch(
+      state,
+      action: PayloadAction<{ remove: string[]; upsert: Activity[] }>
+    ) {
       const removed = new Set(action.payload.remove);
       const now = new Date().toISOString();
-      const updated = new Map(action.payload.upsert.map(activity => [
-        activity.id, { ...activity, updated_at: now },
-      ]));
+      const updated = new Map(
+        action.payload.upsert.map(activity => [
+          activity.id,
+          { ...activity, updated_at: now },
+        ])
+      );
+      // Supersets an activity leaves, by removal or by an upsert that clears
+      // or changes its supersetId. A group moved together stays intact.
+      const leftSupersets = new Set<string>();
+      for (const activity of state.data) {
+        if (!activity.supersetId) continue;
+        const replacement = updated.get(activity.id);
+        if (
+          replacement
+            ? replacement.supersetId !== activity.supersetId
+            : removed.has(activity.id)
+        ) {
+          leftSupersets.add(activity.supersetId);
+        }
+      }
       state.data = state.data.flatMap(activity => {
         const replacement = updated.get(activity.id);
         if (replacement) {
@@ -47,6 +91,9 @@ const activitySlice = createSlice({
         return removed.has(activity.id) ? [] : [activity];
       });
       state.data.push(...updated.values());
+      for (const supersetId of leftSupersets) {
+        repairSuperset(state.data, supersetId, now);
+      }
     },
     addActivity(state, action: PayloadAction<Activity>) {
       const activityWithTimestamp = {
@@ -81,40 +128,7 @@ const activitySlice = createSlice({
 
       // Handle superset cleanup if the deleted activity was in a superset
       if (supersetId) {
-        const now = new Date().toISOString();
-        const remainingInSuperset = state.data.filter(
-          a => a.supersetId === supersetId
-        );
-
-        if (remainingInSuperset.length === 1) {
-          // Only one activity left - break the superset
-          const lastIdx = state.data.findIndex(
-            a => a.id === remainingInSuperset[0].id
-          );
-          if (lastIdx !== -1) {
-            const {
-              supersetId: _,
-              supersetPosition: __,
-              ...rest
-            } = state.data[lastIdx];
-            state.data[lastIdx] = { ...rest, updated_at: now };
-          }
-        } else if (remainingInSuperset.length > 1) {
-          // Re-number positions
-          const sorted = [...remainingInSuperset].sort(
-            (a, b) => (a.supersetPosition || 0) - (b.supersetPosition || 0)
-          );
-          sorted.forEach((act, index) => {
-            const idx = state.data.findIndex(a => a.id === act.id);
-            if (idx !== -1) {
-              state.data[idx] = {
-                ...state.data[idx],
-                supersetPosition: index + 1,
-                updated_at: now,
-              };
-            }
-          });
-        }
+        repairSuperset(state.data, supersetId, new Date().toISOString());
       }
     },
     deleteActivitiesForDate(state, action: PayloadAction<string>) {
@@ -173,8 +187,11 @@ const activitySlice = createSlice({
 
       const supersetId = generateSupersetId();
       const now = new Date().toISOString();
+      const oldSupersetIds = new Set<string>();
 
       indices.forEach((activityIndex, index) => {
+        const oldSupersetId = state.data[activityIndex].supersetId;
+        if (oldSupersetId) oldSupersetIds.add(oldSupersetId);
         state.data[activityIndex] = {
           ...state.data[activityIndex],
           supersetId,
@@ -182,6 +199,9 @@ const activitySlice = createSlice({
           updated_at: now,
         };
       });
+      for (const oldSupersetId of oldSupersetIds) {
+        repairSuperset(state.data, oldSupersetId, now);
+      }
     },
     addToSuperset(
       state,
@@ -196,12 +216,16 @@ const activitySlice = createSlice({
 
       const activityIndex = state.data.findIndex(a => a.id === activityId);
       if (activityIndex !== -1) {
+        const oldSupersetId = state.data[activityIndex].supersetId;
         state.data[activityIndex] = {
           ...state.data[activityIndex],
           supersetId,
           supersetPosition: nextPosition,
           updated_at: now,
         };
+        if (oldSupersetId && oldSupersetId !== supersetId) {
+          repairSuperset(state.data, oldSupersetId, now);
+        }
       }
     },
     removeFromSuperset(state, action: PayloadAction<string>) {
@@ -227,43 +251,8 @@ const activitySlice = createSlice({
         };
       }
 
-      // Check remaining activities in the superset
-      const remainingActivities = state.data.filter(
-        a => a.supersetId === supersetId
-      );
-
-      // If only one activity remains, break the superset
-      if (remainingActivities.length === 1) {
-        const lastActivityIndex = state.data.findIndex(
-          a => a.id === remainingActivities[0].id
-        );
-        if (lastActivityIndex !== -1) {
-          const {
-            supersetId: _,
-            supersetPosition: __,
-            ...rest
-          } = state.data[lastActivityIndex];
-          state.data[lastActivityIndex] = {
-            ...rest,
-            updated_at: now,
-          };
-        }
-      } else {
-        // Re-number positions for remaining activities
-        const sorted = [...remainingActivities].sort(
-          (a, b) => (a.supersetPosition || 0) - (b.supersetPosition || 0)
-        );
-        sorted.forEach((act, index) => {
-          const idx = state.data.findIndex(a => a.id === act.id);
-          if (idx !== -1) {
-            state.data[idx] = {
-              ...state.data[idx],
-              supersetPosition: index + 1,
-              updated_at: now,
-            };
-          }
-        });
-      }
+      // Re-number the remaining activities, or break a superset of one
+      repairSuperset(state.data, supersetId, now);
     },
     breakSuperset(state, action: PayloadAction<string>) {
       const supersetId = action.payload;

@@ -13,6 +13,9 @@ import {
   legDay,
   makeActivity,
   morningRun,
+  SUPERSET_ID,
+  supersetPair,
+  triset,
 } from '../fixtures/activities';
 import { makeSession, testUser } from '../fixtures/users';
 import { installFetch, RecordedRequest } from '../test-utils/fetch';
@@ -261,6 +264,27 @@ describe('conflict handling (last write wins)', () => {
     expect(find('legs')).toBeDefined();
     expect(find('run')).toBeUndefined();
   });
+
+  // The server sends null for empty superset columns; the merge takes the
+  // newer server copy as is, like any other field.
+  it('takes a newer server copy whose superset fields are null', async () => {
+    const [row] = supersetPair();
+    const find = await mergeWith(
+      [at(row, OLD)],
+      [
+        {
+          ...at({ ...row, name: 'Server' }, NEW),
+          supersetId: null,
+          supersetPosition: null,
+        } as unknown as Synced,
+      ]
+    );
+    expect(find('row')).toMatchObject({
+      name: 'Server',
+      supersetId: null,
+      supersetPosition: null,
+    });
+  });
 });
 
 describe('pending edits', () => {
@@ -370,6 +394,69 @@ describe('pending edits', () => {
     const { requests } = installFetch(uploadsOk);
     await expect(flushPendingSync(TOKEN)).resolves.toBe(true);
     expect(requests).toHaveLength(0);
+  });
+
+  // Regression: the backend leaves superset_id/superset_position unchanged
+  // when the keys are absent, so a dissolved member stayed grouped on the
+  // server. Live entries must send explicit nulls.
+  describe('superset fields in the upload body', () => {
+    const posted = (request: RecordedRequest | undefined) =>
+      (request?.body as { activities: Record<string, unknown>[] }).activities;
+    const [row] = supersetPair();
+
+    it('sends null for a live entry without a superset, and keeps the queue shape', async () => {
+      await skipRecovery();
+      await addManyToPendingSync([
+        at(benchPress(), NEW),
+        at(row, NEW),
+        { ...at(triset()[0], NEW), deleted_at: NEW },
+        { ...at(morningRun(), NEW), deleted_at: NEW },
+      ]);
+      // The queue keeps the local Activity shape: no keys, no nulls.
+      const queued = await pending();
+      expect(queued.find(a => a.id === 'bench')).not.toHaveProperty(
+        'supersetId'
+      );
+      const { requests } = installFetch(uploadsOk);
+      await expect(flushPendingSync(TOKEN)).resolves.toBe(true);
+
+      const sent = posted(requests[0]);
+      const byId = new Map(sent.map(a => [a.id, a]));
+      expect(byId.get('bench')).toEqual({
+        ...at(benchPress(), NEW),
+        supersetId: null,
+        supersetPosition: null,
+      });
+      // A grouped entry keeps its values.
+      expect(byId.get('row')).toMatchObject({
+        supersetId: SUPERSET_ID,
+        supersetPosition: 1,
+      });
+      // Tombstones are sent as stored.
+      expect(byId.get('press')).toEqual({
+        ...at(triset()[0], NEW),
+        deleted_at: NEW,
+      });
+      expect(byId.get('run')).toEqual({
+        ...at(morningRun(), NEW),
+        deleted_at: NEW,
+      });
+      expect(byId.get('run')).not.toHaveProperty('supersetId');
+      // The sent versions are acknowledged even though the body differs.
+      expect(await pending()).toEqual([]);
+    });
+
+    it('sends null for backfilled local history too', async () => {
+      const { requests } = installFetch(req =>
+        req.method === 'GET' ? download([]) : uploadsOk(req)
+      );
+      const { run } = await sync([at(benchPress(), MID)]);
+      await run;
+      const sent = posted(requests.find(r => r.method === 'POST'));
+      expect(sent).toEqual([
+        { ...at(benchPress(), MID), supersetId: null, supersetPosition: null },
+      ]);
+    });
   });
 
   it('pushActivityChange queues an edit or a tombstone', async () => {
