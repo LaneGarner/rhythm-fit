@@ -13,7 +13,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "test:node": "node --test tests/*.test.cjs",
-    "test:jest": "NODE_ENV=test jest --ci",
+    "test:jest": "jest --ci",
     "test": "npm run test:node; node_status=$?; npm run test:jest || exit 1; exit $node_status",
     "ci": "npm run lint && npm run typecheck && npm test"
   },

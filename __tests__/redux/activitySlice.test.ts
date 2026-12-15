@@ -300,16 +300,23 @@ describe('createSuperset', () => {
   // BUG (createSuperset builds a one-member superset from an unknown id): ids
   // are counted before they are resolved, so one real activity plus one
   // stale/unknown id produces a "superset" with a single member.
-  it.failing(
-    'does not create a one-member superset when an id is unknown',
-    () => {
+  // Arrange and act run in beforeEach, outside it.failing, so a setup error
+  // fails the test instead of counting as the expected failure.
+  describe('with an unknown id', () => {
+    let bench: Activity | undefined;
+    beforeEach(() => {
       const next = reducer(
         stateWith([benchPress()]),
         createSuperset({ activityIds: ['bench', 'missing'] })
       );
-      expect(byId(next, 'bench')?.supersetId).toBeUndefined();
-    }
-  );
+      bench = byId(next, 'bench');
+      expect(bench).toMatchObject({ id: 'bench' });
+    });
+
+    it.failing('does not create a one-member superset', () => {
+      expect(bench?.supersetId).toBeUndefined();
+    });
+  });
 });
 
 describe('addToSuperset', () => {
@@ -366,8 +373,14 @@ describe('breakSuperset', () => {
       stateWith([...supersetPair(), ...triset()]),
       breakSuperset(SUPERSET_ID)
     );
-    expect(byId(next, 'row')?.supersetId).toBeUndefined();
-    expect(byId(next, 'curl')?.supersetPosition).toBeUndefined();
+    const row = byId(next, 'row');
+    const curl = byId(next, 'curl');
+    expect(row).toMatchObject({ id: 'row', updated_at: NOW });
+    expect(curl).toMatchObject({ id: 'curl', updated_at: NOW });
+    expect(row?.supersetId).toBeUndefined();
+    expect(row?.supersetPosition).toBeUndefined();
+    expect(curl?.supersetId).toBeUndefined();
+    expect(curl?.supersetPosition).toBeUndefined();
     expect(byId(next, 'press')?.supersetId).toBe(TRISET_ID);
   });
 

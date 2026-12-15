@@ -376,7 +376,10 @@ describe('pending edits', () => {
     await pushActivityChange(TOKEN, benchPress());
     await pushActivityChange(TOKEN, morningRun(), true);
     const queued = await pending();
-    expect(queued.find(a => a.id === 'bench')?.deleted_at).toBeUndefined();
+    expect(queued.map(a => a.id).sort()).toEqual(['bench', 'run']);
+    const bench = queued.find(a => a.id === 'bench');
+    expect(bench).toMatchObject({ id: 'bench', name: benchPress().name });
+    expect(bench?.deleted_at).toBeUndefined();
     expect(queued.find(a => a.id === 'run')?.deleted_at).toEqual(
       expect.any(String)
     );

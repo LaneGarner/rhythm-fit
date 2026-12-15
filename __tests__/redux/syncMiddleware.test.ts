@@ -144,8 +144,11 @@ describe('what each action queues', () => {
     );
     await jest.advanceTimersByTimeAsync(0);
     const queued = await queue();
+    expect(ids(queued)).toEqual(['plan', 'run']);
     expect(queued.find(a => a.id === 'run')?.deleted_at).toBe(NOW);
-    expect(queued.find(a => a.id === 'plan')?.deleted_at).toBeUndefined();
+    const plan = queued.find(a => a.id === 'plan');
+    expect(plan).toMatchObject({ id: 'plan' });
+    expect(plan?.deleted_at).toBeUndefined();
   });
 
   it('week completion queues only that week, with the new completion state', async () => {
@@ -208,14 +211,19 @@ describe('what each action queues', () => {
     expect(ids(await queue())).toEqual(['curl', 'row']);
 
     await AsyncStorage.clear();
+    // Move the clock past the earlier edits. breakSuperset queues every
+    // activity edited in the last second (a heuristic), so members are only
+    // queued if the reducer stamps them with the new time.
+    const breakTime = new Date(Date.parse(NOW) + 5000).toISOString();
+    jest.setSystemTime(Date.parse(breakTime));
     store.dispatch(slice.breakSuperset(SUPERSET_ID));
     await jest.advanceTimersByTimeAsync(0);
-    // breakSuperset queues every activity edited in the last second (a
-    // heuristic), so other recent edits may ride along; members must be there.
     const broken = await queue();
+    const state = store.getState().activities.data;
     for (const id of ['bench', 'curl', 'row']) {
+      expect(state.find(a => a.id === id)?.updated_at).toBe(breakTime);
       const member = broken.find(a => a.id === id);
-      expect(member).toBeDefined();
+      expect(member).toMatchObject({ id, updated_at: breakTime });
       expect(member?.supersetId).toBeUndefined();
       expect(member?.supersetPosition).toBeUndefined();
     }
@@ -234,28 +242,48 @@ describe('what each action queues', () => {
   // member renumbers (or, for a pair, dissolves) the remaining members
   // locally, but only the removed activity is queued. The server and other
   // devices keep the stale supersetId/supersetPosition on the others.
-  it.failing(
-    'removeFromSuperset also queues the remaining members',
-    async () => {
+  // Arrange and act run in beforeEach, outside it.failing, so a setup error
+  // fails the test instead of counting as the expected failure.
+  describe('removeFromSuperset of a pair member', () => {
+    let queuedIds: string[];
+    beforeEach(async () => {
       const store = signedInStore(supersetPair());
       store.dispatch(slice.removeFromSuperset('row'));
       await jest.advanceTimersByTimeAsync(0);
-      expect(ids(await queue())).toEqual(['curl', 'row']);
-    }
-  );
+      // The pair dissolved locally, and the removed member was queued.
+      const curl = store.getState().activities.data.find(a => a.id === 'curl');
+      expect(curl).toMatchObject({ id: 'curl' });
+      expect(curl?.supersetId).toBeUndefined();
+      queuedIds = ids(await queue());
+      expect(queuedIds).toContain('row');
+    });
+
+    it.failing('also queues the remaining members', () => {
+      expect(queuedIds).toEqual(['curl', 'row']);
+    });
+  });
 
   // BUG (deleteActivity does not sync the surviving superset members): same
   // gap when a superset member is deleted. The surviving member is
   // dissolved/renumbered locally but never queued for upload.
-  it.failing(
-    'deleteActivity of a superset member queues the survivors',
-    async () => {
+  describe('deleteActivity of a pair member', () => {
+    let queuedIds: string[];
+    beforeEach(async () => {
       const store = signedInStore(supersetPair());
       store.dispatch(slice.deleteActivity('row'));
       await jest.advanceTimersByTimeAsync(0);
-      expect(ids(await queue())).toEqual(['curl', 'row']);
-    }
-  );
+      // The survivor's pair dissolved locally, and the tombstone was queued.
+      const curl = store.getState().activities.data.find(a => a.id === 'curl');
+      expect(curl).toMatchObject({ id: 'curl' });
+      expect(curl?.supersetId).toBeUndefined();
+      queuedIds = ids(await queue());
+      expect(queuedIds).toContain('row');
+    });
+
+    it.failing('queues the survivors', () => {
+      expect(queuedIds).toEqual(['curl', 'row']);
+    });
+  });
 });
 
 describe('upload scheduling', () => {

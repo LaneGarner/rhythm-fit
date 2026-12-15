@@ -1,3 +1,8 @@
+// NODE_ENV=production (for example from an EAS environment) loads React's
+// production build, which has no act() and breaks React Native Testing
+// Library. Force the test environment whatever the caller set.
+process.env.NODE_ENV = 'test';
+
 /** @type {import('jest').Config} */
 module.exports = {
   preset: 'jest-expo',

@@ -12,7 +12,7 @@ concurrency:
   # Pull requests share one group per ref, so a newer push to the PR cancels
   # the older run. Pushes to main get one group per commit, so a newer push
   # never cancels (or replaces a pending) run of an earlier commit.
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -29,7 +29,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install dependencies

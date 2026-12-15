@@ -86,7 +86,7 @@
 
 - Put unit and integration tests in `__tests__/`. Use React Native Testing Library with accessible queries (`getByRole`, `getByLabelText`).
 - Reuse the shared fixtures in `__tests__/fixtures/` and the helpers in `__tests__/test-utils/` (store factory built from the real reducer and middleware, render helper, fetch fake).
-- `__tests__/setup/jest.setup.ts` mocks AsyncStorage, Supabase (`lib/supabase.ts`), and native modules, and makes any unexpected `fetch` fail. Tests must never call a real backend.
+- `__tests__/setup/jest.setup.ts` mocks AsyncStorage, Supabase (`lib/supabase.ts`), and native modules, and makes any unexpected `fetch` fail, including calls made after a test finishes. Only `fetch` is guarded; `XMLHttpRequest` (used by `services/chatApi.ts`) is not, so mock it in any test that reaches that code. Tests must never call a real backend.
 - Add a regression test for every bug fix when practical.
 - Add integration tests across components, storage, and services when behavior crosses boundaries.
 - Add end-to-end coverage for critical user flows.

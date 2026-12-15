@@ -69,8 +69,19 @@ jest.mock('expo-notifications', () => ({
 // No test may reach a real backend. Suites that exercise HTTP install their
 // own fetch mock (test-utils/fetch.ts); anything else rejects immediately,
 // and the afterEach below fails the test even if the code under test
-// swallowed that rejection.
-let unexpectedFetch: jest.Mock;
+// swallowed that rejection. Late calls (after afterEach) fail the file in
+// afterAll. Only fetch is guarded; XMLHttpRequest is not.
+let unexpectedFetch: jest.Mock | undefined;
+const lateUnexpectedFetchUrls: string[] = [];
+
+// Returns the URLs the current guard has seen since the last call, then
+// forgets them so each call is reported once.
+function takeUnexpectedFetchUrls(): string[] {
+  if (!unexpectedFetch) return [];
+  const urls = unexpectedFetch.mock.calls.map(([input]) => String(input));
+  unexpectedFetch.mockClear();
+  return urls;
+}
 
 // restoreMocks (jest.config.js) only restores jest.spyOn spies. The
 // AsyncStorage mock's methods are plain jest.fn()s, so a leftover
@@ -86,6 +97,8 @@ beforeEach(() => {
     mock.mockReset();
     if (original) mock.mockImplementation(original);
   });
+  // Calls the previous test's guard saw after its afterEach ran.
+  lateUnexpectedFetchUrls.push(...takeUnexpectedFetchUrls());
   unexpectedFetch = jest.fn((input: unknown) =>
     Promise.reject(new Error(`Unexpected network request in test: ${input}`))
   );
@@ -93,10 +106,22 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  const urls = unexpectedFetch.mock.calls.map(([input]) => String(input));
+  const urls = takeUnexpectedFetchUrls();
   if (urls.length > 0) {
     throw new Error(
       `Test made ${urls.length} unexpected network request(s): ${urls.join(', ')}`
+    );
+  }
+});
+
+// A timer or promise can still call fetch after its test's afterEach ran.
+// Those late calls land on the same guard (it stays installed until the next
+// beforeEach replaces it), so collect them there and fail the file here.
+afterAll(() => {
+  const urls = [...lateUnexpectedFetchUrls, ...takeUnexpectedFetchUrls()];
+  if (urls.length > 0) {
+    throw new Error(
+      `Test file made ${urls.length} unexpected network request(s) after a test finished: ${urls.join(', ')}`
     );
   }
 });

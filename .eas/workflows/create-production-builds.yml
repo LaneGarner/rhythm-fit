@@ -4,6 +4,11 @@ on:
   push:
     branches: ['main']
 
+defaults:
+  tools:
+    # Same Node major as .nvmrc and GitHub CI.
+    node: 22
+
 jobs:
   # Gate: every push to main ships to the App Store, so lint, type-check and
   # tests must pass before a production build starts.
@@ -13,7 +18,7 @@ jobs:
     environment: development
     env:
       # NODE_ENV=production loads React's production build (no act()), which
-      # breaks Jest. test:jest also forces NODE_ENV=test.
+      # breaks Jest. jest.config.js also forces NODE_ENV=test.
       NODE_ENV: test
     steps:
       - uses: eas/checkout

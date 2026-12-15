@@ -178,15 +178,28 @@ it('logs a storage failure and still saves the next change', async () => {
 // that action is missing from PERSIST_ACTIONS. The change is queued for sync
 // yet never written to local storage, so it is lost on relaunch (offline or
 // signed out) unless some other edit triggers a save first.
-it.failing('persists coach calendar patches', async () => {
-  const { slice, store, saved } = await load();
-  store.dispatch(
-    slice.applyCoachCalendarPatch({
-      remove: [],
-      upsert: [makeActivity('coach-plan')],
-    })
-  );
-  jest.advanceTimersByTime(150);
-  await settle();
-  expect(saved()).toEqual([store.getState().activities.data]);
+// Arrange and act run in beforeEach, outside it.failing, so a setup error
+// fails the test instead of counting as the expected failure.
+describe('applyCoachCalendarPatch', () => {
+  let writes: Activity[][];
+  let expected: Activity[];
+  beforeEach(async () => {
+    const { slice, store, saved } = await load();
+    store.dispatch(
+      slice.applyCoachCalendarPatch({
+        remove: [],
+        upsert: [makeActivity('coach-plan')],
+      })
+    );
+    jest.advanceTimersByTime(150);
+    await settle();
+    expected = store.getState().activities.data;
+    // The patch applied in memory.
+    expect(expected.map(a => a.id)).toContain('coach-plan');
+    writes = saved();
+  });
+
+  it.failing('is persisted', () => {
+    expect(writes).toEqual([expected]);
+  });
 });
