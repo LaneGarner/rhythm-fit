@@ -322,11 +322,14 @@ describe('createSuperset', () => {
     ).toBe(state);
   });
 
-  it('ignores a request where no id resolves', () => {
+  it('ignores a request where only one id resolves', () => {
     const state = stateWith([benchPress()]);
-    expect(
-      reducer(state, createSuperset({ activityIds: ['missing', 'gone'] }))
-    ).toBe(state);
+    const next = reducer(
+      state,
+      createSuperset({ activityIds: ['bench', 'missing', 'gone'] })
+    );
+    expect(next).toBe(state);
+    expect(byId(next, 'bench')?.supersetId).toBeUndefined();
   });
 
   it('numbers only resolved, distinct members, without gaps', () => {

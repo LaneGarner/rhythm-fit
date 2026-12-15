@@ -214,13 +214,15 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
         // Sync all activities that were added to the superset
         const { activityIds } = action.payload as { activityIds: string[] };
         const activities = state.activities.data as Activity[];
-        for (const id of activityIds) {
+        // A repeated id must be queued once.
+        for (const id of new Set(activityIds)) {
           const activity = activities.find(a => a.id === id);
           if (activity) {
             enqueueForSync(activity);
           }
         }
       } else if (action.type === 'activities/addToSuperset') {
+        if (unchanged) return result;
         // Sync the activity that was added
         const { activityId } = action.payload as {
           supersetId: string;
@@ -258,6 +260,7 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
           enqueueForSync(activity);
         }
       } else if (action.type === 'activities/swapSupersetOrder') {
+        if (unchanged) return result;
         // Sync both swapped activities
         const { id1, id2 } = action.payload as {
           supersetId: string;
@@ -270,6 +273,9 @@ export const syncMiddleware: Middleware = store => next => unknownAction => {
         if (activity1) enqueueForSync(activity1);
         if (activity2) enqueueForSync(activity2);
       }
+
+      // Nothing to upload, so there is nothing to write or flush.
+      if (queued.length === 0) return result;
 
       // Fire and forget - don't block the UI. Upload shortly after the burst
       // of activity changes settles. This keeps the server (and Daily Brief)

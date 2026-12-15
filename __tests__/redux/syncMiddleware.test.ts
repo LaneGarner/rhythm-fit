@@ -261,6 +261,18 @@ describe('what each action queues', () => {
       'removeFromSuperset outside a superset',
       slice.removeFromSuperset('bench'),
     ],
+    [
+      'swapSupersetOrder with one unknown id',
+      slice.swapSupersetOrder({
+        supersetId: SUPERSET_ID,
+        id1: 'row',
+        id2: 'ghost',
+      }),
+    ],
+    [
+      'addToSuperset of an unknown id',
+      slice.addToSuperset({ supersetId: SUPERSET_ID, activityId: 'ghost' }),
+    ],
   ])(
     '%s queues nothing when the reducer changes nothing',
     async (_name, action) => {
@@ -274,6 +286,27 @@ describe('what each action queues', () => {
       expect(flush).not.toHaveBeenCalled();
     }
   );
+
+  it('createSuperset queues a repeated id once', async () => {
+    const store = signedInStore([benchPress(), morningRun()]);
+    store.dispatch(
+      slice.createSuperset({ activityIds: ['run', 'run', 'bench'] })
+    );
+    expect(batchIds()).toEqual(['run', 'bench']);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(ids(await queue())).toEqual(['bench', 'run']);
+  });
+
+  it('an action that resolves no activity writes and flushes nothing', async () => {
+    const store = signedInStore([benchPress()]);
+    store.dispatch(
+      slice.reorderActivities({ date: SEED_DATE, orderedIds: ['ghost'] })
+    );
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(addMany).not.toHaveBeenCalled();
+    expect(await queue()).toEqual([]);
+    expect(flush).not.toHaveBeenCalled();
+  });
 
   // Regression (#70): removing a member renumbers (or, for a pair, dissolves)
   // the remaining members locally, but only the removed activity was queued.

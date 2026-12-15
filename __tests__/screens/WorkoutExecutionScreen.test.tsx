@@ -75,12 +75,12 @@ function expectProgress(summary: string, completed: number, total: number) {
   expect(screen.getByLabelText(summary)).toBeOnTheScreen();
   expect(
     screen.queryAllByRole('button', {
-      name: / completed\. Tap to mark incomplete$/,
+      name: /^[A-Za-z0-9 ]+ \d+ completed\. Tap to mark incomplete$/,
     })
   ).toHaveLength(completed);
   expect(
     screen.queryAllByRole('button', {
-      name: / incomplete\. Tap to mark complete$/,
+      name: /^[A-Za-z0-9 ]+ \d+ incomplete\. Tap to mark complete$/,
     })
   ).toHaveLength(total - completed);
   const divider = screen.queryByRole('header', {
