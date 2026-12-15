@@ -4,11 +4,6 @@ on:
   push:
     branches: ['main']
 
-defaults:
-  tools:
-    # Same Node major as .nvmrc and GitHub CI.
-    node: 22
-
 jobs:
   # Gate: every push to main ships to the App Store, so lint, type-check and
   # tests must pass before a production build starts.
