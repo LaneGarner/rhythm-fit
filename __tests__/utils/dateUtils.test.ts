@@ -6,7 +6,7 @@ import {
   getWeekEnd,
   getWeekStart,
   getWeekStartByOffset,
-} from '../../utils/dateUtils';
+} from '../../shared/dateUtils';
 
 // Every date here is built from local wall-clock parts, so results are the
 // same in America/Chicago and in UTC. Chicago DST in 2026 starts on Sunday

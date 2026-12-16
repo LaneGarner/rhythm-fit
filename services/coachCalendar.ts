@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import * as Crypto from 'expo-crypto';
-import type { Activity, SetData } from '../types/activity';
+import type { Activity, SetData } from '../shared/activity';
 
 export interface CalendarPatch {
   before: Activity[];

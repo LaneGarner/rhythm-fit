@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const load = require('./helpers/loadTs.cjs')();
 const { parseWatchTimerAction, watchTimerElapsed } = load(
-  path.join(__dirname, '../utils/watchActivityTimer.ts')
+  path.join(__dirname, '../shared/watchActivityTimer.ts')
 );
 const action = (extra = {}) => ({
   version: 1,

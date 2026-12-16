@@ -18,7 +18,7 @@ function load(file) {
   return exports;
 }
 const { buildExecutionUnits, getExecutionOutcome } = load(
-  path.resolve(__dirname, '../utils/workoutExecution.ts')
+  path.resolve(__dirname, '../shared/workoutExecution.ts')
 );
 const set = (id, completed = false) => ({
   id,

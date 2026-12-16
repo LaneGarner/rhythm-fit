@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import { deleteActivity } from '../redux/activitySlice';
 import { AppDispatch } from '../redux/store';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { CoachProfile } from '../types/coachProfile';
 import {
   createActivitiesFromRequest,

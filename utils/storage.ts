@@ -1,12 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import dayjs from 'dayjs';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { CoachProfile } from '../types/coachProfile';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
   NotificationSettings,
 } from '../types/preferences';
-import { getMondayOfWeekByOffset } from './dateUtils';
+import { getMondayOfWeekByOffset } from '../shared/dateUtils';
 import { clearLibraryCache } from '../services/libraryService';
 import { clearExerciseCache, getExercises } from '../services/exerciseService';
 import {

@@ -3,8 +3,8 @@ import {
   buildExecutionUnits,
   ExecutionSetChange,
   getExecutionOutcome,
-} from '../../utils/workoutExecution';
-import { Activity } from '../../types/activity';
+} from '../../shared/workoutExecution';
+import { Activity } from '../../shared/activity';
 import {
   benchPress,
   makeActivity,

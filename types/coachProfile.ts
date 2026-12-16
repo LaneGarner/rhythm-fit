@@ -1,4 +1,4 @@
-import { ActivityType } from './activity';
+import { ActivityType } from '../shared/activity';
 
 // Equipment categories. These mirror the per-exercise `equipmentRequired` tags
 // in the backend exercise database (rhythm-backend/lib/exercises.ts) so a plan

@@ -11,7 +11,7 @@ import {
   getChatSessions,
   streamChatMessage,
 } from '../../services/chatApi';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import { makeActivity, makeSet } from '../fixtures/activities';
 import { renderWithStore } from '../test-utils/render';
 import { TestStore } from '../test-utils/store';

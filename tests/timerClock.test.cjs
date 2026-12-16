@@ -7,7 +7,7 @@ const ts = require('typescript');
 const exportsObject = {};
 vm.runInNewContext(
   ts.transpileModule(
-    fs.readFileSync(path.join(__dirname, '../utils/timerClock.ts'), 'utf8'),
+    fs.readFileSync(path.join(__dirname, '../shared/timerClock.ts'), 'utf8'),
     {
       compilerOptions: { module: ts.ModuleKind.CommonJS },
     }

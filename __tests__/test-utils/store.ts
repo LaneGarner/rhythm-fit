@@ -2,7 +2,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import activityReducer from '../../redux/activitySlice';
 import { persistMiddleware } from '../../redux/persistMiddleware';
 import { syncMiddleware } from '../../redux/syncMiddleware';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 
 /**
  * Builds a store from the real reducer and middleware, mirroring

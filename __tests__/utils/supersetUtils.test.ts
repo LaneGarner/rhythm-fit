@@ -10,7 +10,7 @@ import {
   groupActivitiesWithSupersets,
   isActivityComplete,
   isSupersetComplete,
-} from '../../utils/supersetUtils';
+} from '../../shared/supersetUtils';
 import {
   benchPress,
   makeActivity,

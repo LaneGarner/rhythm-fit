@@ -10,7 +10,7 @@ const { getSetProgressLabel } = load(
   path.resolve(__dirname, '../utils/setLabel.ts')
 );
 const { buildExecutionUnits } = load(
-  path.resolve(__dirname, '../utils/workoutExecution.ts')
+  path.resolve(__dirname, '../shared/workoutExecution.ts')
 );
 
 function units(completed) {

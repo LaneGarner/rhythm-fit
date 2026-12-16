@@ -13,7 +13,7 @@ import { initializeActivityTypes } from '../services/activityTypeService';
 import { fetchEquipment } from '../services/equipmentService';
 import { fetchLibrary } from '../services/libraryService';
 import { AppDispatch, RootState, store } from '../redux/store';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { loadTutorialCompleted } from '../utils/storage';
 
 const MIN_SPLASH_TIME_MS = 300;

@@ -5,7 +5,7 @@ import { ActionSheetIOS, Alert } from 'react-native';
 import { addActivity, setActivities } from '../../redux/activitySlice';
 import { store } from '../../redux/store';
 import DayScreen from '../../screens/DayScreen';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import {
   benchPress,
   makeActivity,

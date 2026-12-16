@@ -18,7 +18,7 @@ import reducer, {
   swapSupersetOrder,
   updateActivity,
 } from '../../redux/activitySlice';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import {
   benchPress,
   legDay,

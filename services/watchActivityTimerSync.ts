@@ -1,8 +1,8 @@
-import type { WatchActivityTimer } from '../utils/watchActivityTimer';
+import type { WatchActivityTimer } from '../shared/watchActivityTimer';
 import {
   parseWatchTimerAction,
   watchTimerElapsed,
-} from '../utils/watchActivityTimer';
+} from '../shared/watchActivityTimer';
 
 export interface TimerObservation {
   timer: Omit<WatchActivityTimer, 'revision'> | null;

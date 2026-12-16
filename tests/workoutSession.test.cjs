@@ -24,7 +24,7 @@ const {
   parseWorkoutSession,
   summarizeUpcomingSets,
 } = load(
-  path.resolve(__dirname, '../utils/workoutSession.ts')
+  path.resolve(__dirname, '../shared/workoutSession.ts')
 );
 const row = (id, extra = {}) => ({
   id,

@@ -1,7 +1,7 @@
 import AppHeader from './AppHeader';
 import HeaderButton from './HeaderButton';
 import { getCardioKind } from '../utils/watchWorkoutType';
-import type { WorkoutLocation } from '../types/activity';
+import type { WorkoutLocation } from '../shared/activity';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import dayjs from 'dayjs';
@@ -35,7 +35,7 @@ import {
   RecurringConfig,
   SetData,
   TrackingField,
-} from '../types/activity';
+} from '../shared/activity';
 import ActivityNameInput from './ActivityNameInput';
 import DurationPickerModal from './DurationPickerModal';
 import NumericWheelModal from './NumericWheelModal';

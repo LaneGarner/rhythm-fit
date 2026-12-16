@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_URL, getApiEndpoint } from '../config/api';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { saveActivities } from '../utils/storage';
 
 const LAST_SYNC_KEY = 'rhythm_last_sync_time';

@@ -14,7 +14,7 @@ import PlateIcon from './PlateIcon';
 import SetCompletionButton from './SetCompletionButton';
 import { usePreferences } from '../context/PreferencesContext';
 import { useTheme } from '../theme/ThemeContext';
-import { ActivityType, SetData, TrackingField } from '../types/activity';
+import { ActivityType, SetData, TrackingField } from '../shared/activity';
 import { secondsToTimeString } from '../utils/timeFormat';
 
 export interface SetCardProps {

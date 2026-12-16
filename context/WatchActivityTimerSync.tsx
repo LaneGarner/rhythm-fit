@@ -10,7 +10,7 @@ import { observeWatchActivityTimer } from '../services/watchActivityTimerObserva
 import { saveActivities } from '../utils/storage';
 import { batchUpdateActivities } from '../redux/activitySlice';
 import { store } from '../redux/store';
-import { getExecutionOutcome } from '../utils/workoutExecution';
+import { getExecutionOutcome } from '../shared/workoutExecution';
 import {
   ActivityTimerSync,
   TimerObservation,

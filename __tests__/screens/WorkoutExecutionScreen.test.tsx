@@ -11,7 +11,7 @@ import {
 } from '../../redux/activitySlice';
 import { store } from '../../redux/store';
 import WorkoutExecutionScreen from '../../screens/WorkoutExecutionScreen';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import { benchPress, SUPERSET_ID, supersetPair } from '../fixtures/activities';
 import { renderWithStore } from '../test-utils/render';
 import { TestStore } from '../test-utils/store';

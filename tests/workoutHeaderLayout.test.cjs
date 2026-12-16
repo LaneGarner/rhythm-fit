@@ -27,15 +27,15 @@ function renderSets(sets, reduceMotion) {
       useReducedMotion: () => reduceMotion,
     },
     '../theme/ThemeContext': { useTheme: () => ({ colors: {} }) },
-    '../utils/workoutExecution': load(
-      path.resolve(__dirname, '../utils/workoutExecution.ts')
+    '../shared/workoutExecution': load(
+      path.resolve(__dirname, '../shared/workoutExecution.ts')
     ),
-    '../utils/supersetUtils': { getSupersetLabel: () => 'Superset' },
+    '../shared/supersetUtils': { getSupersetLabel: () => 'Superset' },
     '../utils/timeFormat': { secondsToTimeString: () => '' },
     '../utils/activityControlLayout': {
       shouldStackTimerModes: () => false,
     },
-    '../types/activity': { DEFAULT_TRACKING_FIELDS: { 'weight-training': [] } },
+    '../shared/activity': { DEFAULT_TRACKING_FIELDS: { 'weight-training': [] } },
   };
   for (const name of ['SetCard', 'SetCompletionButton', 'WorkoutSetSummary'])
     mocks[`./${name}`] = { __esModule: true, default: name };

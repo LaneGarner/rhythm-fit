@@ -1,5 +1,6 @@
 import dayjs, { Dayjs } from 'dayjs';
-import { WeekStartDay } from '../types/preferences';
+
+export type WeekStartDay = 0 | 1; // 0 = Sunday, 1 = Monday
 
 /**
  * Get the first day of the week containing the given date.
@@ -85,4 +86,45 @@ export function getWeekEnd(
  */
 export function getSundayOfWeek(date: Dayjs = dayjs()): Dayjs {
   return getWeekEnd(date, 1);
+}
+
+/**
+ * The seven days of the week starting at `weekStart`, with short labels.
+ *
+ * @param weekStart - First day of the week
+ * @param today - Reference date for `isToday` (defaults to now)
+ */
+export function getWeekDays(weekStart: Dayjs, today: Dayjs = dayjs()) {
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const date = weekStart.add(i, 'day');
+    days.push({
+      date: date.format('YYYY-MM-DD'),
+      dayName: date.format('ddd'),
+      dayNumber: date.format('D'),
+      isToday: date.isSame(today, 'day'),
+    });
+  }
+  return days;
+}
+
+/**
+ * "June 2-8, 2025" within one month, otherwise "Jun 30-Jul 6, 2025". The
+ * year is always the week start's.
+ */
+export function formatWeekDateRange(weekStart: Dayjs): string {
+  const weekEnd = weekStart.add(6, 'day');
+  if (weekStart.month() === weekEnd.month()) {
+    return `${weekStart.format('MMMM')} ${weekStart.format('D')}-${weekEnd.format('D')}, ${weekStart.format('YYYY')}`;
+  }
+  return `${weekStart.format('MMM D')}-${weekEnd.format('MMM D')}, ${weekStart.format('YYYY')}`;
+}
+
+/** "This Week", "Last Week", "Next Week", "3 Weeks Ago", "In 2 Weeks". */
+export function getWeekLabel(offset: number): string {
+  if (offset === 0) return 'This Week';
+  if (offset === -1) return 'Last Week';
+  if (offset === 1) return 'Next Week';
+  if (offset < 0) return `${Math.abs(offset)} Weeks Ago`;
+  return `In ${offset} Week${offset > 1 ? 's' : ''}`;
 }

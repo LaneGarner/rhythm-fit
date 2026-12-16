@@ -32,7 +32,7 @@ import {
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { RootState } from '../redux/store';
 import { useTheme } from '../theme/ThemeContext';
-import { Activity, DEFAULT_TRACKING_FIELDS } from '../types/activity';
+import { Activity } from '../shared/activity';
 import HeaderButton from '../components/HeaderButton';
 import DaySessionControl from '../components/DaySessionControl';
 import ProgressBar from '../components/ProgressBar';
@@ -41,10 +41,29 @@ import {
   ActivityGroup,
   groupActivitiesWithSupersets,
   getSupersetLabel,
+  getSupersetNames,
   isSupersetComplete,
   isActivityComplete,
   getSupersetCompletedCount,
-} from '../utils/supersetUtils';
+} from '../shared/supersetUtils';
+import {
+  applyPendingOrder,
+  duplicateActivity,
+  duplicateSuperset,
+  flattenGroupIds,
+  getActivitiesForDate,
+  getAdjacentSupersetMember,
+  getCompletionSummary,
+  getSelectedSupersetId,
+  getSupersetPositionInfo as getSupersetPositionInfoIn,
+  moveActivitiesToDate,
+  moveActivityInDay,
+  planSupersetFromSelection,
+  setSupersetCompletion,
+  syncPendingOrder,
+  toggleActivityCompletion,
+  toggleActivitySelection as toggleSelectionIn,
+} from '../shared/dayActivities';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { useTabBarInset } from '../hooks/useTabBarInset';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -121,35 +140,13 @@ export default function DayScreen({ navigation, route }: any) {
 
   // Sort activities: by custom order if available, then by id (preserve order regardless of completion)
   const savedActivities: Activity[] = React.useMemo(
-    () =>
-      activities
-        .filter(activity => activity.date === date)
-        .sort((a, b) => {
-          // Primary: Use custom order if available
-          const orderA = a.order ?? Number.MAX_SAFE_INTEGER;
-          const orderB = b.order ?? Number.MAX_SAFE_INTEGER;
-          if (orderA !== orderB) {
-            return orderA - orderB;
-          }
-          // Secondary: By ID (timestamp-based, older first)
-          return a.id.localeCompare(b.id);
-        }),
+    () => getActivitiesForDate(activities, date),
     [activities, date]
   );
 
   // Use pending order if available, otherwise use saved order
   const dayActivities: Activity[] = React.useMemo(
-    () =>
-      pendingOrderIds
-        ? pendingOrderIds
-            .map((id, index) => {
-              const activity = savedActivities.find(a => a.id === id);
-              return activity
-                ? ({ ...activity, order: index } as Activity)
-                : null;
-            })
-            .filter((a): a is Activity => a !== null)
-        : savedActivities,
+    () => applyPendingOrder(savedActivities, pendingOrderIds),
     [pendingOrderIds, savedActivities]
   );
 
@@ -161,27 +158,8 @@ export default function DayScreen({ navigation, route }: any) {
   // Sync pendingOrderIds when activities are deleted or moved away
   useEffect(() => {
     if (pendingOrderIds) {
-      const savedIds = new Set(savedActivities.map(a => a.id));
-      const validPendingIds = pendingOrderIds.filter(id => savedIds.has(id));
-
-      // If any IDs were removed, update pending order
-      if (validPendingIds.length !== pendingOrderIds.length) {
-        if (validPendingIds.length === 0) {
-          // All activities were deleted, clear pending
-          setPendingOrderIds(null);
-        } else {
-          setPendingOrderIds(validPendingIds);
-        }
-      }
-
-      // Also add any new activities that aren't in pending order
-      const pendingSet = new Set(pendingOrderIds);
-      const newIds = savedActivities
-        .filter(a => !pendingSet.has(a.id))
-        .map(a => a.id);
-      if (newIds.length > 0) {
-        setPendingOrderIds([...validPendingIds, ...newIds]);
-      }
+      const synced = syncPendingOrder(pendingOrderIds, savedActivities);
+      if (synced !== pendingOrderIds) setPendingOrderIds(synced);
     }
   }, [savedActivities, pendingOrderIds]);
 
@@ -208,31 +186,17 @@ export default function DayScreen({ navigation, route }: any) {
   const isDark = colorScheme === 'dark';
 
   // Check if all activities for the day are completed
-  const allCompleted =
-    dayActivities.length > 0 && dayActivities.every(isActivityComplete);
-  const completedCount = dayActivities.filter(isActivityComplete).length;
-  const totalCount = dayActivities.length;
+  const {
+    allCompleted,
+    completed: completedCount,
+    total: totalCount,
+  } = getCompletionSummary(dayActivities);
 
   // Check if only a single superset is selected (for unlink option)
-  const getSelectedSupersetId = (): string | null => {
-    if (selectedActivities.size < 2) return null;
-    const selectedActivityList = dayActivities.filter(a =>
-      selectedActivities.has(a.id)
-    );
-    // All selected must have a supersetId
-    if (!selectedActivityList.every(a => a.supersetId)) return null;
-    // All must have the same supersetId
-    const supersetIds = new Set(selectedActivityList.map(a => a.supersetId));
-    if (supersetIds.size !== 1) return null;
-    const supersetId = selectedActivityList[0].supersetId!;
-    // All activities in that superset must be selected
-    const allInSuperset = dayActivities.filter(
-      a => a.supersetId === supersetId
-    );
-    if (allInSuperset.length !== selectedActivityList.length) return null;
-    return supersetId;
-  };
-  const selectedSupersetId = getSelectedSupersetId();
+  const selectedSupersetId = getSelectedSupersetId(
+    dayActivities,
+    selectedActivities
+  );
 
   // Save pending order changes
   const saveChanges = useCallback(() => {
@@ -328,29 +292,10 @@ export default function DayScreen({ navigation, route }: any) {
   };
 
   const toggleActivitySelection = (activityId: string) => {
-    const activity = dayActivities.find(a => a.id === activityId);
-    const newSelected = new Set(selectedActivities);
-
-    // If activity is part of a superset, toggle all activities in the superset
-    if (activity?.supersetId) {
-      const supersetActivities = dayActivities.filter(
-        a => a.supersetId === activity.supersetId
-      );
-      const allSelected = supersetActivities.every(a => newSelected.has(a.id));
-      if (allSelected) {
-        supersetActivities.forEach(a => newSelected.delete(a.id));
-      } else {
-        supersetActivities.forEach(a => newSelected.add(a.id));
-      }
-    } else {
-      // Single activity - toggle normally
-      if (newSelected.has(activityId)) {
-        newSelected.delete(activityId);
-      } else {
-        newSelected.add(activityId);
-      }
-    }
-    setSelectedActivities(newSelected);
+    // A superset is selected or deselected as a whole.
+    setSelectedActivities(
+      toggleSelectionIn(dayActivities, selectedActivities, activityId)
+    );
   };
 
   const selectAll = () => {
@@ -365,99 +310,12 @@ export default function DayScreen({ navigation, route }: any) {
   // If the activity is in a superset, move the entire superset group together
   const moveActivity = useCallback(
     (activityId: string, direction: 'up' | 'down') => {
-      const activity = dayActivities.find(a => a.id === activityId);
-      if (!activity) return;
-
-      // If activity is in a superset, move the whole superset group
-      if (activity.supersetId) {
-        // Get all activities in this superset, in their current order
-        const supersetActivities = dayActivities.filter(
-          a => a.supersetId === activity.supersetId
-        );
-        const supersetIds = new Set(supersetActivities.map(a => a.id));
-
-        // Find the first and last index of the superset in the current list
-        const indices = dayActivities
-          .map((a, i) => (supersetIds.has(a.id) ? i : -1))
-          .filter(i => i >= 0);
-        const firstIndex = Math.min(...indices);
-        const lastIndex = Math.max(...indices);
-
-        if (direction === 'up' && firstIndex === 0) return;
-        if (direction === 'down' && lastIndex === dayActivities.length - 1)
-          return;
-
-        // Create new order by moving the entire superset group
-        const reordered = [...dayActivities];
-
-        if (direction === 'up') {
-          // Move the item before the superset to after the superset
-          const itemToMove = reordered[firstIndex - 1];
-          if (!itemToMove) return;
-          reordered.splice(firstIndex - 1, 1);
-          reordered.splice(lastIndex, 0, itemToMove);
-        } else {
-          // Move the item after the superset to before the superset
-          const itemToMove = reordered[lastIndex + 1];
-          if (!itemToMove) return;
-          reordered.splice(lastIndex + 1, 1);
-          reordered.splice(firstIndex, 0, itemToMove);
-        }
-
-        const orderedIds = reordered.map(a => a.id);
-        setPendingOrderIds(orderedIds);
-      } else {
-        // Single activity - check if we're moving past a superset
-        const currentIndex = dayActivities.findIndex(a => a.id === activityId);
-
-        // Find the target index, skipping over any superset groups
-        let targetIndex =
-          direction === 'up' ? currentIndex - 1 : currentIndex + 1;
-        if (targetIndex < 0 || targetIndex >= dayActivities.length) return;
-
-        const targetActivity = dayActivities[targetIndex];
-
-        if (!targetActivity) return;
-
-        // If target is part of a superset, we need to move past the whole superset
-        if (targetActivity.supersetId) {
-          const supersetActivities = dayActivities.filter(
-            a => a.supersetId === targetActivity.supersetId
-          );
-          const supersetIndices = dayActivities
-            .map((a, i) =>
-              a.supersetId === targetActivity.supersetId ? i : -1
-            )
-            .filter(i => i >= 0);
-
-          if (direction === 'up') {
-            targetIndex = Math.min(...supersetIndices);
-          } else {
-            targetIndex = Math.max(...supersetIndices) + 1;
-          }
-        }
-
-        // Create new order
-        const reordered = [...dayActivities];
-
-        if (targetActivity.supersetId) {
-          // Moving past a superset group - use splice with adjusted index
-          const [movedActivity] = reordered.splice(currentIndex, 1);
-          if (!movedActivity) return;
-          const adjustedTarget =
-            targetIndex > currentIndex ? targetIndex - 1 : targetIndex;
-          reordered.splice(adjustedTarget, 0, movedActivity);
-        } else {
-          // Simple swap with adjacent non-superset activity
-          [reordered[currentIndex], reordered[targetIndex]] = [
-            reordered[targetIndex],
-            reordered[currentIndex],
-          ];
-        }
-
-        const orderedIds = reordered.map(a => a.id);
-        setPendingOrderIds(orderedIds);
-      }
+      const orderedIds = moveActivityInDay(
+        dayActivities,
+        activityId,
+        direction
+      );
+      if (orderedIds) setPendingOrderIds(orderedIds);
     },
     [dayActivities]
   );
@@ -496,17 +354,9 @@ export default function DayScreen({ navigation, route }: any) {
   const confirmBulkMove = () => {
     if (!targetDate) return;
 
-    selectedActivities.forEach(activityId => {
-      const activity = activities.find(a => a.id === activityId);
-      if (activity) {
-        dispatch(
-          updateActivity({
-            ...activity,
-            date: targetDate,
-          })
-        );
-      }
-    });
+    moveActivitiesToDate(activities, selectedActivities, targetDate).forEach(
+      activity => dispatch(updateActivity(activity))
+    );
 
     setSelectedActivities(new Set());
     setIsBulkMode(false);
@@ -536,21 +386,7 @@ export default function DayScreen({ navigation, route }: any) {
   };
 
   const handleDuplicateActivity = async (activity: Activity) => {
-    const newActivity: Activity = {
-      ...activity,
-      id: `${Date.now()}-0-${Math.random().toString(36).substr(2, 9)}`,
-      completed: false,
-      sets: activity.sets?.map(set => ({ ...set, completed: false })),
-      trackingFields:
-        activity.trackingFields || DEFAULT_TRACKING_FIELDS[activity.type],
-      supersetId: undefined,
-      supersetPosition: undefined,
-      recurring: undefined,
-      order: undefined,
-      updated_at: new Date().toISOString(),
-    };
-
-    dispatch(addActivity(newActivity));
+    dispatch(addActivity(duplicateActivity(activity)));
 
     Alert.alert(
       'Duplicated',
@@ -559,25 +395,9 @@ export default function DayScreen({ navigation, route }: any) {
   };
 
   const handleDuplicateSuperset = async (activities: Activity[]) => {
-    const base = Date.now();
-    const newSupersetId = `${base}-ss-${Math.random().toString(36).substr(2, 9)}`;
-
-    activities.forEach((activity, i) => {
-      const newActivity: Activity = {
-        ...activity,
-        id: `${base}-${i}-${Math.random().toString(36).substr(2, 9)}`,
-        completed: false,
-        sets: activity.sets?.map(set => ({ ...set, completed: false })),
-        trackingFields:
-          activity.trackingFields || DEFAULT_TRACKING_FIELDS[activity.type],
-        supersetId: newSupersetId,
-        supersetPosition: activity.supersetPosition ?? i,
-        recurring: undefined,
-        order: undefined,
-        updated_at: new Date().toISOString(),
-      };
-      dispatch(addActivity(newActivity));
-    });
+    duplicateSuperset(activities).forEach(newActivity =>
+      dispatch(addActivity(newActivity))
+    );
 
     Alert.alert('Duplicated', 'Superset has been duplicated.');
   };
@@ -596,23 +416,7 @@ export default function DayScreen({ navigation, route }: any) {
     const targetDateStr = dayjs(copyTargetDate).format('YYYY-MM-DD');
     const targetDateFormatted = dayjs(copyTargetDate).format('dddd, MMMM D');
 
-    const newActivity: Activity = {
-      ...copyActivity,
-      id: `${Date.now()}-0-${Math.random().toString(36).substr(2, 9)}`,
-      date: targetDateStr,
-      completed: false,
-      sets: copyActivity.sets?.map(set => ({ ...set, completed: false })),
-      trackingFields:
-        copyActivity.trackingFields ||
-        DEFAULT_TRACKING_FIELDS[copyActivity.type],
-      supersetId: undefined,
-      supersetPosition: undefined,
-      recurring: undefined,
-      order: undefined,
-      updated_at: new Date().toISOString(),
-    };
-
-    dispatch(addActivity(newActivity));
+    dispatch(addActivity(duplicateActivity(copyActivity, targetDateStr)));
 
     setIsCopying(false);
     setShowCopyToDateModal(false);
@@ -634,29 +438,15 @@ export default function DayScreen({ navigation, route }: any) {
       return;
     }
 
-    // Get selected activities in their current order
-    const selectedIds = Array.from(selectedActivities);
-    const orderedIds = dayActivities
-      .filter(a => selectedIds.includes(a.id))
-      .map(a => a.id);
-
-    // Check if any selected activity is already in a superset
-    const existingSuperset = dayActivities.find(
-      a => selectedIds.includes(a.id) && a.supersetId
-    );
-
-    if (existingSuperset) {
-      // Add other activities to the existing superset
-      const supersetId = existingSuperset.supersetId!;
-      orderedIds.forEach(id => {
-        const activity = dayActivities.find(a => a.id === id);
-        if (activity && !activity.supersetId) {
-          dispatch(addToSuperset({ supersetId, activityId: id }));
-        }
-      });
+    // Join an existing selected superset, or create one in list order.
+    const plan = planSupersetFromSelection(dayActivities, selectedActivities);
+    if (plan.kind === 'add') {
+      const { supersetId } = plan;
+      plan.activityIds.forEach(activityId =>
+        dispatch(addToSuperset({ supersetId, activityId }))
+      );
     } else {
-      // Create a new superset
-      dispatch(createSuperset({ activityIds: orderedIds }));
+      dispatch(createSuperset({ activityIds: plan.activityIds }));
     }
 
     setSelectedActivities(new Set());
@@ -683,21 +473,8 @@ export default function DayScreen({ navigation, route }: any) {
   };
 
   const handleToggleCompletion = (activity: any) => {
-    const newCompleted = !activity.completed;
-
     // When marking incomplete, also mark all sets as incomplete
-    const updatedSets =
-      !newCompleted && activity.sets
-        ? activity.sets.map((set: any) => ({ ...set, completed: false }))
-        : activity.sets;
-
-    dispatch(
-      updateActivity({
-        ...activity,
-        completed: newCompleted,
-        sets: updatedSets,
-      })
-    );
+    dispatch(updateActivity(toggleActivityCompletion(activity)));
   };
 
   const showActivityOptions = (activity: any) => {
@@ -775,27 +552,8 @@ export default function DayScreen({ navigation, route }: any) {
 
   // Get superset position info for an activity in the current list
   const getSupersetPositionInfo = useCallback(
-    (activity: Activity, index: number) => {
-      if (!activity.supersetId) return { isInSuperset: false };
-
-      // Find all activities with the same supersetId in the current order
-      const supersetActivities = dayActivities.filter(
-        a => a.supersetId === activity.supersetId
-      );
-      const positionInSuperset = supersetActivities.findIndex(
-        a => a.id === activity.id
-      );
-      const isFirst = positionInSuperset === 0;
-      const isLast = positionInSuperset === supersetActivities.length - 1;
-
-      return {
-        isInSuperset: true,
-        supersetId: activity.supersetId,
-        isFirstInSuperset: isFirst,
-        isLastInSuperset: isLast,
-        supersetSize: supersetActivities.length,
-      };
-    },
+    (activity: Activity, index: number) =>
+      getSupersetPositionInfoIn(dayActivities, activity),
     [dayActivities]
   );
 
@@ -911,27 +669,19 @@ export default function DayScreen({ navigation, route }: any) {
                       {!supersetInfo.isFirstInSuperset && (
                         <TouchableOpacity
                           onPress={() => {
-                            const supersetMembers = dayActivities
-                              .filter(a => a.supersetId === activity.supersetId)
-                              .sort(
-                                (a, b) =>
-                                  (a.supersetPosition || 0) -
-                                  (b.supersetPosition || 0)
-                              );
-                            const pos = supersetMembers.findIndex(
-                              a => a.id === activity.id
+                            const previousMember = getAdjacentSupersetMember(
+                              dayActivities,
+                              activity,
+                              'up'
                             );
-                            if (pos > 0) {
-                              const previousMember = supersetMembers[pos - 1];
-                              if (!previousMember) return;
-                              dispatch(
-                                swapSupersetOrder({
-                                  supersetId: activity.supersetId!,
-                                  id1: activity.id,
-                                  id2: previousMember.id,
-                                })
-                              );
-                            }
+                            if (!previousMember) return;
+                            dispatch(
+                              swapSupersetOrder({
+                                supersetId: activity.supersetId!,
+                                id1: activity.id,
+                                id2: previousMember.id,
+                              })
+                            );
                           }}
                           hitSlop={{
                             top: 14,
@@ -953,27 +703,19 @@ export default function DayScreen({ navigation, route }: any) {
                       {!supersetInfo.isLastInSuperset && (
                         <TouchableOpacity
                           onPress={() => {
-                            const supersetMembers = dayActivities
-                              .filter(a => a.supersetId === activity.supersetId)
-                              .sort(
-                                (a, b) =>
-                                  (a.supersetPosition || 0) -
-                                  (b.supersetPosition || 0)
-                              );
-                            const pos = supersetMembers.findIndex(
-                              a => a.id === activity.id
+                            const nextMember = getAdjacentSupersetMember(
+                              dayActivities,
+                              activity,
+                              'down'
                             );
-                            if (pos < supersetMembers.length - 1) {
-                              const nextMember = supersetMembers[pos + 1];
-                              if (!nextMember) return;
-                              dispatch(
-                                swapSupersetOrder({
-                                  supersetId: activity.supersetId!,
-                                  id1: activity.id,
-                                  id2: nextMember.id,
-                                })
-                              );
-                            }
+                            if (!nextMember) return;
+                            dispatch(
+                              swapSupersetOrder({
+                                supersetId: activity.supersetId!,
+                                id1: activity.id,
+                                id2: nextMember.id,
+                              })
+                            );
                           }}
                           hitSlop={{
                             top: 14,
@@ -1131,19 +873,9 @@ export default function DayScreen({ navigation, route }: any) {
               handleDuplicateSuperset(activities);
             } else if (buttonIndex === markCompleteIndex) {
               // Toggle completion for all activities in superset
-              const newCompleted = !supersetComplete;
-              activities.forEach(a => {
-                const updatedSets = newCompleted
-                  ? a.sets
-                  : a.sets?.map(s => ({ ...s, completed: false }));
-                dispatch(
-                  updateActivity({
-                    ...a,
-                    completed: newCompleted,
-                    sets: updatedSets,
-                  })
-                );
-              });
+              setSupersetCompletion(activities, !supersetComplete).forEach(
+                a => dispatch(updateActivity(a))
+              );
             } else if (buttonIndex === breakSupersetIndex) {
               handleBreakSuperset(group.supersetId!);
             } else if (buttonIndex === deleteIndex) {
@@ -1185,19 +917,9 @@ export default function DayScreen({ navigation, route }: any) {
           {
             text: supersetComplete ? 'Mark Incomplete' : 'Mark Complete',
             onPress: () => {
-              const newCompleted = !supersetComplete;
-              activities.forEach(a => {
-                const updatedSets = newCompleted
-                  ? a.sets
-                  : a.sets?.map(s => ({ ...s, completed: false }));
-                dispatch(
-                  updateActivity({
-                    ...a,
-                    completed: newCompleted,
-                    sets: updatedSets,
-                  })
-                );
-              });
+              setSupersetCompletion(activities, !supersetComplete).forEach(
+                a => dispatch(updateActivity(a))
+              );
             },
           },
           {
@@ -1301,7 +1023,7 @@ export default function DayScreen({ navigation, route }: any) {
               className={`text-lg font-semibold flex-1 ${isDark ? 'text-white' : 'text-gray-900'}`}
               numberOfLines={2}
             >
-              {activities.map(a => a.name || a.type).join(' → ')}
+              {getSupersetNames(activities)}
             </Text>
           </View>
           {supersetComplete ? (
@@ -1629,13 +1351,7 @@ export default function DayScreen({ navigation, route }: any) {
   const handleGroupDragEnd = useCallback(
     ({ data: reorderedGroups }: { data: ActivityGroup[] }) => {
       // Flatten groups back to activity IDs
-      const orderedIds: string[] = [];
-      for (const group of reorderedGroups) {
-        for (const activity of group.activities) {
-          orderedIds.push(activity.id);
-        }
-      }
-      setPendingOrderIds(orderedIds);
+      setPendingOrderIds(flattenGroupIds(reorderedGroups));
     },
     []
   );

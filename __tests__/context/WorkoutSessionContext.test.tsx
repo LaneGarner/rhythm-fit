@@ -13,12 +13,12 @@ import {
 } from '../../context/WorkoutSessionContext';
 import { setActivities } from '../../redux/activitySlice';
 import { store } from '../../redux/store';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import {
   buildSessionItems,
   SessionItem,
   WorkoutSession,
-} from '../../utils/workoutSession';
+} from '../../shared/workoutSession';
 import { makeActivity, makeSet, SEED_DATE } from '../fixtures/activities';
 import { PreferencesOverride, QUIET_TIMER } from '../test-utils/preferences';
 import { TestStore } from '../test-utils/store';

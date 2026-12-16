@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import * as slice from '../../redux/activitySlice';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import { saveActivities } from '../../utils/storage';
 import {
   benchPress,
