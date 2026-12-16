@@ -18,10 +18,10 @@
 - `hooks/` contains reusable application hooks.
 - `redux/` contains the store, slices, persistence, and sync middleware.
 - `services/` contains API, sync, notification, purchase, and domain services.
-- `shared/` contains pure, framework-free logic and the `Activity` types. The backend imports it. See "Shared code".
+- `shared/` contains pure, framework-free logic and the `Activity` types. The backend plans to import it. See "Shared code".
 - `utils/`, `config/`, `theme/`, `types/`, and `lib/supabase.ts` contain app-only support code.
 - `assets/` contains icons, images, and sounds.
-- `tests/` contains 26 `*.test.cjs` Node tests. `docs/` and `feature-specs/` contain project notes.
+- `tests/` contains 30 `*.test.cjs` Node tests. `docs/` and `feature-specs/` contain project notes.
 - `modules/` contains local Expo modules for live activity, timers, and watch workouts.
 - `targets/` contains watch app and widget targets.
 - `plugins/` contains Expo config plugins.
@@ -30,14 +30,14 @@
 
 ## Shared code
 
-- `shared/` holds pure logic and types used by screens, contexts, and the backend: `Activity` types, dates, supersets, workout sessions and execution, timers, and coach chat helpers.
+- `shared/` holds pure logic and types used by screens and contexts, and planned for the backend: `Activity` types, dates, supersets, workout sessions and execution, timers, and coach chat helpers.
 - Code in `shared/` may import only other `shared/` files and `dayjs`.
 - Do not import React, React Native, Expo, AsyncStorage, Supabase, Redux, Node, or DOM APIs there.
 - `tests/sharedImports.test.cjs` enforces this. It also type-checks `shared/` without DOM, React Native, or Node globals.
-- To allow a new package, add it to `allowedPackages` in that test and add it to the backend's dependencies in the same change set.
+- To allow a new package, add it to `allowedPackages` in that test. Once the backend imports `shared/`, also add it to the backend's dependencies in the same change set.
 - Keep components, screens, and contexts thin. Put new pure logic in `shared/` and test it there.
-- The backend keeps a pinned copy of `shared/` and never edits it by hand.
-- After a `shared/` change merges to `main`, update the backend copy in a backend branch:
+- The backend plans to keep a pinned copy of `shared/` and never edit it by hand. It does not have the sync scripts below yet; the steps are a proposal.
+- Once the backend adds those scripts, after a `shared/` change merges to `main`, update the backend copy in a backend branch:
   1. Run `npm run shared:sync -- <path-to-rhythm-fit> <commit>` in the backend. It copies `shared/` at that commit and records the commit and file hashes in `shared/SOURCE.json`.
   2. Run `npm run shared:check -- <path-to-rhythm-fit>` to confirm the copy matches that commit.
   3. Run `npm run build` and the backend tests. A changed shared type fails the build in `lib/sharedContract.ts` until the backend is updated.
