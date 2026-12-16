@@ -1,44 +1,29 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
+import { getSetProgressLabel, type SetProgressUnit } from '../utils/setLabel';
 
 export default function WorkoutSetSummary({
-  label = 'Sets',
-  completed,
-  total,
+  units,
 }: {
-  label?: string;
-  completed: number;
-  total: number;
+  units: readonly SetProgressUnit[];
 }) {
   const { colors } = useTheme();
+  const progressLabel = getSetProgressLabel(units);
+
   return (
     <View
       accessible
-      accessibilityLabel={`${label}: ${completed} of ${total} complete`}
+      accessibilityLabel={progressLabel}
       style={{
         flexDirection: 'row',
         flexWrap: 'wrap',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 8,
         marginBottom: 8,
       }}
     >
       <Text style={{ fontSize: 16, fontWeight: '600', color: colors.text }}>
-        {label} · {total}
-      </Text>
-      <Text
-        style={{
-          fontSize: 14,
-          fontWeight: '600',
-          color:
-            total > 0 && completed === total
-              ? colors.success.main
-              : colors.textSecondary,
-        }}
-      >
-        {completed}/{total} complete
+        {progressLabel}
       </Text>
     </View>
   );

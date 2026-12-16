@@ -7,9 +7,11 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useTimer } from '../context/TimerContext';
 import { useTheme } from '../theme/ThemeContext';
+import { shouldStackTimerModes } from '../utils/activityControlLayout';
 
 interface CollapsibleTimerProps {
   activityId: string;
@@ -24,6 +26,8 @@ export default function CollapsibleTimer({
   restToggle,
 }: CollapsibleTimerProps) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const stackModes = shouldStackTimerModes(width, fontScale);
   const {
     timer,
     setTimerMode,
@@ -43,12 +47,22 @@ export default function CollapsibleTimer({
   return (
     <View className="px-4 pt-2 pb-1">
       {/* Mode Toggle */}
-      <View className="flex-row justify-center">
+      <View
+        style={{
+          flexDirection: stackModes ? 'column' : 'row',
+          justifyContent: 'center',
+          gap: stackModes ? 8 : 0,
+          width: '100%',
+        }}
+      >
         <TouchableOpacity
           onPress={() => setTimerMode('countUp')}
           disabled={timer.isRunning}
           className="px-4 py-2 rounded-l-lg"
           style={{
+            minHeight: 44,
+            justifyContent: 'center',
+            ...(stackModes ? { width: '100%', borderRadius: 8 } : {}),
             backgroundColor:
               timer.mode === 'countUp'
                 ? colors.primary.main
@@ -65,6 +79,7 @@ export default function CollapsibleTimer({
             className="font-semibold"
             style={{
               color: timer.mode === 'countUp' ? '#fff' : colors.textSecondary,
+              textAlign: stackModes ? 'center' : undefined,
             }}
           >
             Count Up
@@ -75,6 +90,9 @@ export default function CollapsibleTimer({
           disabled={timer.isRunning}
           className="px-4 py-2"
           style={{
+            minHeight: 44,
+            justifyContent: 'center',
+            ...(stackModes ? { width: '100%', borderRadius: 8 } : {}),
             backgroundColor:
               timer.mode === 'countDown'
                 ? colors.primary.main
@@ -91,6 +109,7 @@ export default function CollapsibleTimer({
             className="font-semibold"
             style={{
               color: timer.mode === 'countDown' ? '#fff' : colors.textSecondary,
+              textAlign: stackModes ? 'center' : undefined,
             }}
           >
             Count Down
@@ -101,6 +120,9 @@ export default function CollapsibleTimer({
           disabled={timer.isRunning}
           className="px-4 py-2 rounded-r-lg"
           style={{
+            minHeight: 44,
+            justifyContent: 'center',
+            ...(stackModes ? { width: '100%', borderRadius: 8 } : {}),
             backgroundColor:
               timer.mode === 'emom'
                 ? colors.primary.main
@@ -117,6 +139,7 @@ export default function CollapsibleTimer({
             className="font-semibold"
             style={{
               color: timer.mode === 'emom' ? '#fff' : colors.textSecondary,
+              textAlign: stackModes ? 'center' : undefined,
             }}
           >
             EMOM
@@ -137,6 +160,10 @@ export default function CollapsibleTimer({
             onPress={() => setEditingDuration(true)}
             className="px-4 py-2 border rounded-lg"
             style={{
+              minHeight: 44,
+              justifyContent: 'center',
+              alignItems: 'center',
+              ...(stackModes ? { width: '100%' } : {}),
               backgroundColor: colors.inputBackground,
               borderColor: colors.inputBorder,
             }}
@@ -167,7 +194,14 @@ export default function CollapsibleTimer({
 
       {isEmom && (
         <View className="mt-2 mb-1">
-          <View className="flex-row justify-center items-center">
+          <View
+            style={{
+              flexDirection: stackModes ? 'column' : 'row',
+              justifyContent: 'center',
+              alignItems: 'center',
+              gap: stackModes ? 8 : 0,
+            }}
+          >
             <TextInput
               editable={!timer.isRunning}
               accessibilityState={{ disabled: timer.isRunning }}
@@ -181,6 +215,8 @@ export default function CollapsibleTimer({
               maxLength={3}
               className="w-16 px-3 py-2 border rounded-lg"
               style={{
+                minHeight: 44,
+                ...(stackModes ? { width: '100%' } : {}),
                 textAlign: 'center',
                 backgroundColor: colors.inputBackground,
                 borderColor: colors.inputBorder,
@@ -193,8 +229,8 @@ export default function CollapsibleTimer({
               accessibilityLabel="Total rounds"
             />
             <Text
-              className="ml-2 text-base"
-              style={{ color: colors.textSecondary }}
+              className={stackModes ? 'text-base' : 'ml-2 text-base'}
+              style={{ color: colors.textSecondary, textAlign: 'center' }}
             >
               rounds
             </Text>

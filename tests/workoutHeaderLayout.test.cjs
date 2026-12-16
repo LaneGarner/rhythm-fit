@@ -14,7 +14,12 @@ function renderSets(sets, reduceMotion) {
   };
   const mocks = {
     react,
-    'react-native': { Text: 'Text', View: 'View', TouchableOpacity: 'Button' },
+    'react-native': {
+      Text: 'Text',
+      View: 'View',
+      TouchableOpacity: 'Button',
+      useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+    },
     'react-native-reanimated': {
       __esModule: true,
       default: { View: 'AnimatedSetRow' },
@@ -27,6 +32,9 @@ function renderSets(sets, reduceMotion) {
     ),
     '../utils/supersetUtils': { getSupersetLabel: () => 'Superset' },
     '../utils/timeFormat': { secondsToTimeString: () => '' },
+    '../utils/activityControlLayout': {
+      shouldStackTimerModes: () => false,
+    },
     '../types/activity': { DEFAULT_TRACKING_FIELDS: { 'weight-training': [] } },
   };
   for (const name of ['SetCard', 'SetCompletionButton', 'WorkoutSetSummary'])
@@ -76,11 +84,7 @@ for (const reduceMotion of [false, true]) {
         child => child?.type === 'WorkoutSetSummary'
       );
       assert.equal(summaries.length, 1);
-      assert.equal(summaries[0].props.total, sets.length);
-      assert.equal(
-        summaries[0].props.completed,
-        sets.filter(set => set.completed).length
-      );
+      assert.equal(summaries[0].props.units.length, sets.length);
       const animated = tree.children.filter(
         child => child?.type === 'AnimatedSetRow'
       );
@@ -95,3 +99,54 @@ for (const reduceMotion of [false, true]) {
     }
   });
 }
+
+function findDividers(node, found = []) {
+  if (!node || typeof node !== 'object') return found;
+  if (Array.isArray(node)) {
+    node.forEach(child => findDividers(child, found));
+    return found;
+  }
+  if (node.type === 'CompletedDivider') found.push(node);
+  (node.children || []).forEach(child => findDividers(child, found));
+  return found;
+}
+
+test('Completed divider shows only when some but not all sets are complete', () => {
+  const cases = [
+    { sets: [], dividers: 0 },
+    { sets: [{ id: 'a', completed: false }], dividers: 0 },
+    {
+      sets: [
+        { id: 'a', completed: false },
+        { id: 'b', completed: false },
+      ],
+      dividers: 0,
+    },
+    {
+      sets: [
+        { id: 'a', completed: true },
+        { id: 'b', completed: false },
+      ],
+      dividers: 1,
+    },
+    {
+      sets: [
+        { id: 'a', completed: true },
+        { id: 'b', completed: false },
+        { id: 'c', completed: true },
+      ],
+      dividers: 1,
+    },
+    {
+      sets: [
+        { id: 'a', completed: true },
+        { id: 'b', completed: true },
+      ],
+      dividers: 0,
+    },
+    { sets: [{ id: 'a', completed: true }], dividers: 0 },
+  ];
+  for (const { sets, dividers } of cases) {
+    assert.equal(findDividers(renderSets(sets, false)).length, dividers);
+  }
+});

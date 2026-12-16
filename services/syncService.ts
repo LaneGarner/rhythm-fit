@@ -42,6 +42,28 @@ interface SyncableActivity extends Activity {
   deleted_at?: string;
 }
 
+// The upload body. The backend writes superset_id/superset_position only when
+// the keys are present, so "not in a superset" must be sent as null.
+type UploadActivity = Omit<
+  SyncableActivity,
+  'supersetId' | 'supersetPosition'
+> & {
+  supersetId?: string | null;
+  supersetPosition?: number | null;
+};
+
+// Live entries always carry both superset keys, so a dissolved or removed
+// member clears the server columns. Tombstones are sent as stored. The queue
+// and local state keep the Activity shape (absent keys, no nulls).
+function toUploadActivity(activity: SyncableActivity): UploadActivity {
+  if (activity.deleted_at) return activity;
+  return {
+    ...activity,
+    supersetId: activity.supersetId ?? null,
+    supersetPosition: activity.supersetPosition ?? null,
+  };
+}
+
 interface SyncResponse {
   synced: number;
   conflicts: string[];
@@ -229,7 +251,7 @@ async function performPendingPush(
           Authorization: `Bearer ${accessToken}`,
         },
         // Downloads own the sync cursor. Uploads only acknowledge these records.
-        body: JSON.stringify({ activities: batch }),
+        body: JSON.stringify({ activities: batch.map(toUploadActivity) }),
       });
       if (!response.ok)
         throw new Error(`Workout upload failed (${response.status})`);

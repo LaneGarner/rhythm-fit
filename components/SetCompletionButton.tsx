@@ -20,6 +20,10 @@ export default function SetCompletionButton({
       className="px-4 py-4 rounded-lg"
       style={{
         marginTop,
+        alignSelf: 'stretch',
+        width: '100%',
+        minHeight: 44,
+        justifyContent: 'center',
         backgroundColor: colors.surface,
         borderWidth: 2,
         borderColor: completed ? colors.success.main : colors.border,

@@ -10,6 +10,7 @@ import {
 import TimerDigits from './TimerDigits';
 import { useTimer } from '../context/TimerContext';
 import { useTheme } from '../theme/ThemeContext';
+import { shouldStackTimerActions } from '../utils/activityControlLayout';
 
 interface StickyCompactTimerProps {
   activityId: string;
@@ -29,8 +30,9 @@ export default function StickyCompactTimer({
   const { colors, colorScheme } = useTheme();
   const backgroundColor =
     colorScheme === 'dark' ? colors.background : colors.surface;
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const actionButtonWidth = Math.ceil(32 + 56 * fontScale);
+  const stackActions = shouldStackTimerActions(width, fontScale);
   const {
     timer,
     startTimer,
@@ -160,7 +162,13 @@ export default function StickyCompactTimer({
           </Text>
         )}
       </View>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
+      <View
+        style={{
+          flexDirection: stackActions ? 'column' : 'row',
+          gap: 8,
+          width: stackActions ? '100%' : undefined,
+        }}
+      >
         {!isTimerRunning ? (
           <TouchableOpacity
             onPress={isPaused ? resumeTimer : handleStart}
@@ -169,8 +177,10 @@ export default function StickyCompactTimer({
               borderWidth: 2,
               borderColor: colors.success.foreground,
               paddingHorizontal: 14,
-              width: actionButtonWidth,
+              width: stackActions ? '100%' : actionButtonWidth,
               alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: 44,
               paddingVertical: 6,
               borderRadius: 6,
             }}
@@ -195,8 +205,10 @@ export default function StickyCompactTimer({
               borderWidth: 2,
               borderColor: colors.warning.foreground,
               paddingHorizontal: 14,
-              width: actionButtonWidth,
+              width: stackActions ? '100%' : actionButtonWidth,
               alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: 44,
               paddingVertical: 6,
               borderRadius: 6,
             }}
@@ -221,8 +233,10 @@ export default function StickyCompactTimer({
             backgroundColor,
             borderWidth: 2,
             borderColor: hasTimer ? colors.error.foreground : colors.border,
-            width: actionButtonWidth,
+            width: stackActions ? '100%' : actionButtonWidth,
             alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: 44,
             paddingVertical: 6,
             borderRadius: 6,
           }}

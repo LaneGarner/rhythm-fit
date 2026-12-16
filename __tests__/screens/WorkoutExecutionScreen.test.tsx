@@ -67,6 +67,32 @@ const setButton = (n: number, done = false) =>
     }`,
   });
 
+// The progress summary names the current (first incomplete) set or round,
+// e.g. "Set 2 of 3", not a completed count. The count is checked through the
+// per-set (or per-round) completion controls, and the "Completed, N" divider
+// that separates completed sets only while the list is mixed.
+function expectProgress(summary: string, completed: number, total: number) {
+  expect(screen.getByLabelText(summary)).toBeOnTheScreen();
+  expect(
+    screen.queryAllByRole('button', {
+      name: /^[A-Za-z0-9 ]+ \d+ completed\. Tap to mark incomplete$/,
+    })
+  ).toHaveLength(completed);
+  expect(
+    screen.queryAllByRole('button', {
+      name: /^[A-Za-z0-9 ]+ \d+ incomplete\. Tap to mark complete$/,
+    })
+  ).toHaveLength(total - completed);
+  const divider = screen.queryByRole('header', {
+    name: `Completed, ${completed}`,
+  });
+  if (completed > 0 && completed < total) {
+    expect(divider).toBeOnTheScreen();
+  } else {
+    expect(divider).toBeNull();
+  }
+}
+
 beforeEach(async () => {
   await AsyncStorage.clear();
   testStore.dispatch(setActivities([]));
@@ -78,7 +104,7 @@ describe('rendering', () => {
     await renderScreen({ activityId: 'bench' });
 
     expect(await screen.findAllByText('Bench Press')).not.toHaveLength(0);
-    expect(screen.getByLabelText('Sets: 0 of 3 complete')).toBeOnTheScreen();
+    expectProgress('Set 1 of 3', 0, 3);
     expect(setButton(1)).toBeOnTheScreen();
     expect(setButton(3)).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Back' })).toBeOnTheScreen();
@@ -90,7 +116,7 @@ describe('rendering', () => {
     await renderScreen({ supersetId: SUPERSET_ID });
 
     expect(await screen.findAllByText('Band Row → Curl')).not.toHaveLength(0);
-    expect(screen.getByLabelText('Sets: 0 of 3 complete')).toBeOnTheScreen();
+    expectProgress('Set 1 of 3', 0, 3);
     expect(
       screen.getByRole('button', {
         name: 'Superset 1 incomplete. Tap to mark complete',
@@ -124,7 +150,7 @@ describe('marking sets', () => {
 
     expect(activity('bench').sets?.[0].completed).toBe(true);
     expect(activity('bench').completed).toBe(false);
-    expect(screen.getByLabelText('Sets: 1 of 3 complete')).toBeOnTheScreen();
+    expectProgress('Set 2 of 3', 1, 3);
     // The set's state is announced through its accessibility label.
     expect(setButton(1, true)).toBeOnTheScreen();
   });
@@ -141,7 +167,7 @@ describe('marking sets', () => {
     fireEvent.press(setButton(2, true));
 
     expect(activity('bench').sets?.[1].completed).toBe(false);
-    expect(screen.getByLabelText('Sets: 0 of 3 complete')).toBeOnTheScreen();
+    expectProgress('Set 1 of 3', 0, 3);
     expect(setButton(2)).toBeOnTheScreen();
   });
 
@@ -171,7 +197,7 @@ describe('marking sets', () => {
     );
     expect(activity('row').sets?.[0].completed).toBe(true);
     expect(activity('curl').sets?.[0].completed).toBe(true);
-    expect(screen.getByLabelText('Sets: 1 of 3 complete')).toBeOnTheScreen();
+    expectProgress('Set 2 of 3', 1, 3);
   });
 
   it('persists the change to storage', async () => {
@@ -203,7 +229,7 @@ describe('marking sets', () => {
         name: 'Set 1 incomplete. Tap to mark complete',
       })
     );
-    expect(screen.getByLabelText('Sets: 1 of 3 complete')).toBeOnTheScreen();
+    expectProgress('Set 2 of 3', 1, 3);
     await waitFor(() =>
       expect(error).toHaveBeenCalledWith(
         'Error persisting activities to storage:',
@@ -228,7 +254,7 @@ describe('empty, loading, and error states', () => {
     expect(
       await screen.findByText('No sets yet. Tap "Edit" to add sets.')
     ).toBeOnTheScreen();
-    expect(screen.getByLabelText('Sets: 0 of 0 complete')).toBeOnTheScreen();
+    expectProgress('Sets · 0', 0, 0);
   });
 
   // KNOWN UX GAP: these two tests pin down current behavior, not the desired
@@ -264,8 +290,8 @@ describe('empty, loading, and error states', () => {
         payload: [benchPress()],
       });
     });
-    expect(
-      await screen.findByLabelText('Sets: 0 of 3 complete')
-    ).toBeOnTheScreen();
+    // Wait for the loaded workout; expectProgress asserts the summary itself.
+    await screen.findByLabelText('Set 1 of 3');
+    expectProgress('Set 1 of 3', 0, 3);
   });
 });

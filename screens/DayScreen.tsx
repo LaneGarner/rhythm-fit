@@ -1015,7 +1015,9 @@ export default function DayScreen({ navigation, route }: any) {
                   }
                   size={20}
                   color={
-                    isActivityComplete(activity) ? colors.success.main : colors.border
+                    isActivityComplete(activity)
+                      ? colors.success.main
+                      : colors.border
                   }
                   style={{ marginRight: 6 }}
                 />
@@ -1059,7 +1061,11 @@ export default function DayScreen({ navigation, route }: any) {
                 </Text>
               </TouchableOpacity>
             ) : isActivityComplete(activity) ? (
-              <Ionicons name="checkmark-circle" size={24} color={colors.success.main} />
+              <Ionicons
+                name="checkmark-circle"
+                size={24}
+                color={colors.success.main}
+              />
             ) : (
               <Ionicons name="ellipse-outline" size={24} color="#D1D5DB" />
             )}
@@ -1299,7 +1305,11 @@ export default function DayScreen({ navigation, route }: any) {
             </Text>
           </View>
           {supersetComplete ? (
-            <Ionicons name="checkmark-circle" size={24} color={colors.success.main} />
+            <Ionicons
+              name="checkmark-circle"
+              size={24}
+              color={colors.success.main}
+            />
           ) : (
             <Ionicons name="ellipse-outline" size={24} color="#D1D5DB" />
           )}
@@ -1406,7 +1416,9 @@ export default function DayScreen({ navigation, route }: any) {
                 : 'ellipse-outline'
             }
             size={18}
-            color={isActivityComplete(activity) ? colors.success.main : colors.border}
+            color={
+              isActivityComplete(activity) ? colors.success.main : colors.border
+            }
             style={{ marginRight: 4 }}
           />
           <View className="flex-1">
@@ -1475,9 +1487,7 @@ export default function DayScreen({ navigation, route }: any) {
             className="p-4 rounded-lg shadow-sm"
             style={{
               borderWidth: hasSelectedActivity ? 2 : isActive ? 2 : 0,
-              borderColor: isActive
-                ? colors.success.main
-                : colors.primary.main,
+              borderColor: isActive ? colors.success.main : colors.primary.main,
               backgroundColor: isActive
                 ? colors.surfaceSecondary
                 : colors.cardBackground,
@@ -1677,7 +1687,8 @@ export default function DayScreen({ navigation, route }: any) {
             </TouchableOpacity>
             <TouchableOpacity
               onPress={confirmBulkMove}
-              className="px-4 py-2 rounded-lg" style={{ backgroundColor: colors.primary.main }}
+              className="px-4 py-2 rounded-lg"
+              style={{ backgroundColor: colors.primary.main }}
             >
               <Text className="text-white font-semibold">Move</Text>
             </TouchableOpacity>
@@ -1986,14 +1997,14 @@ export default function DayScreen({ navigation, route }: any) {
               }
               navigation.popToTop();
             }}
-            style={{ height: 44, justifyContent: 'center' }}
+            style={{ minHeight: 44, justifyContent: 'center' }}
           />
         }
         rightAction={
           (dayActivities.length > 0 || isBulkMode) && (
             <View
               style={{
-                height: 44,
+                minHeight: 44,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 16,
@@ -2016,6 +2027,7 @@ export default function DayScreen({ navigation, route }: any) {
               )}
               <HeaderButton
                 label={isBulkMode ? 'Save' : 'Edit'}
+                style={{ minHeight: 44, justifyContent: 'center' }}
                 onPress={() => {
                   if (isBulkMode) {
                     saveChanges();
@@ -2039,8 +2051,8 @@ export default function DayScreen({ navigation, route }: any) {
           }}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel="Return to today"
-          accessibilityHint="Jumps to today's workouts"
+          accessibilityLabel={`${formattedDate}. Return to today`}
+          accessibilityHint="Tap to jump to today's workouts"
           style={{ minHeight: 44, justifyContent: 'center' }}
         >
           <Text
@@ -2088,7 +2100,8 @@ export default function DayScreen({ navigation, route }: any) {
                       ? deselectAll
                       : selectAll
                   }
-                  className="px-3 py-1 rounded" style={{ backgroundColor: colors.primary.main }}
+                  className="px-3 py-1 rounded"
+                  style={{ backgroundColor: colors.primary.main }}
                 >
                   <Text className="text-white text-sm">
                     {selectedActivities.size === dayActivities.length &&
@@ -2104,7 +2117,10 @@ export default function DayScreen({ navigation, route }: any) {
                 <TouchableOpacity
                   onPress={handleBulkDelete}
                   className="flex-1 py-2 rounded-lg"
-                  style={{ backgroundColor: colors.error.main, opacity: selectedActivities.size === 0 ? 0.5 : 1 }}
+                  style={{
+                    backgroundColor: colors.error.main,
+                    opacity: selectedActivities.size === 0 ? 0.5 : 1,
+                  }}
                   disabled={selectedActivities.size === 0}
                 >
                   <Text className="text-white text-center font-semibold">
@@ -2114,7 +2130,10 @@ export default function DayScreen({ navigation, route }: any) {
                 <TouchableOpacity
                   onPress={handleBulkMove}
                   className="flex-1 py-2 rounded-lg"
-                  style={{ backgroundColor: colors.primary.main, opacity: selectedActivities.size === 0 ? 0.5 : 1 }}
+                  style={{
+                    backgroundColor: colors.primary.main,
+                    opacity: selectedActivities.size === 0 ? 0.5 : 1,
+                  }}
                   disabled={selectedActivities.size === 0}
                 >
                   <Text className="text-white text-center font-semibold">

@@ -106,9 +106,19 @@ export default function WorkoutExecutionLayout({
       <AppHeader
         clearsTopTabBar
         leftAction={
-          <HeaderButton label="Back" onPress={onBack} />
+          <HeaderButton
+            label="Back"
+            onPress={onBack}
+            style={{ minWidth: 44, minHeight: 44, justifyContent: 'center' }}
+          />
         }
-        rightAction={<HeaderButton label="Edit" onPress={onEdit} />}
+        rightAction={
+          <HeaderButton
+            label="Edit"
+            onPress={onEdit}
+            style={{ minWidth: 44, minHeight: 44, justifyContent: 'center' }}
+          />
+        }
       >
         <Text
           style={{
@@ -175,7 +185,6 @@ export default function WorkoutExecutionLayout({
             >
               <Text
                 accessibilityRole="header"
-                numberOfLines={1}
                 onLayout={({ nativeEvent: { layout } }) =>
                   setDockedTitleHeight(layout.height)
                 }

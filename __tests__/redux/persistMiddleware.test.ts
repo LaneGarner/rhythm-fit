@@ -174,12 +174,10 @@ it('logs a storage failure and still saves the next change', async () => {
   error.mockRestore();
 });
 
-// BUG (applyCoachCalendarPatch is not persisted locally): CoachScreen applies calendar changes with applyCoachCalendarPatch, but
-// that action is missing from PERSIST_ACTIONS. The change is queued for sync
-// yet never written to local storage, so it is lost on relaunch (offline or
-// signed out) unless some other edit triggers a save first.
-// Arrange and act run in beforeEach, outside it.failing, so a setup error
-// fails the test instead of counting as the expected failure.
+// Regression (#70): CoachScreen applies calendar changes with
+// applyCoachCalendarPatch. It was missing from PERSIST_ACTIONS, so the change
+// was queued for sync but never written to local storage and was lost on
+// relaunch (offline or signed out) unless another edit triggered a save.
 describe('applyCoachCalendarPatch', () => {
   let writes: Activity[][];
   let expected: Activity[];
@@ -199,7 +197,7 @@ describe('applyCoachCalendarPatch', () => {
     writes = saved();
   });
 
-  it.failing('is persisted', () => {
+  it('is persisted', () => {
     expect(writes).toEqual([expected]);
   });
 });

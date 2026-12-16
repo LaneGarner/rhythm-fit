@@ -10,6 +10,7 @@ import {
   ScrollView,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
@@ -42,6 +43,8 @@ export default function StatsScreen({ navigation }: any) {
   const { colorScheme, colors } = useTheme();
   const isDark = colorScheme === 'dark';
   const tabBarInset = useTabBarInset();
+  const { fontScale } = useWindowDimensions();
+  const usesLargeTextLayout = fontScale >= 2;
 
   const [timeRange, setTimeRange] = useState<TimeRange>(30);
   const [refreshing, setRefreshing] = useState(false);
@@ -164,7 +167,11 @@ export default function StatsScreen({ navigation }: any) {
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Ionicons name="trophy" size={20} color={colors.achievementIcon} />
+                <Ionicons
+                  name="trophy"
+                  size={20}
+                  color={colors.achievementIcon}
+                />
                 <Text
                   style={{
                     color: colors.text,
@@ -263,6 +270,7 @@ export default function StatsScreen({ navigation }: any) {
           <View
             style={{
               flexDirection: 'row',
+              flexWrap: usesLargeTextLayout ? 'wrap' : 'nowrap',
               backgroundColor: colors.surface,
               borderRadius: 12,
               padding: 4,
@@ -272,10 +280,16 @@ export default function StatsScreen({ navigation }: any) {
               <TouchableOpacity
                 key={option.value}
                 onPress={() => setTimeRange(option.value)}
+                accessibilityRole="button"
+                accessibilityLabel={`${option.label} time range`}
+                accessibilityState={{ selected: timeRange === option.value }}
                 style={{
-                  flex: 1,
+                  flex: usesLargeTextLayout ? undefined : 1,
+                  width: usesLargeTextLayout ? '50%' : undefined,
+                  minHeight: 44,
                   paddingVertical: 10,
                   borderRadius: 8,
+                  justifyContent: 'center',
                   backgroundColor:
                     timeRange === option.value
                       ? colors.primary.main
@@ -302,10 +316,20 @@ export default function StatsScreen({ navigation }: any) {
         {/* Stats Content */}
         <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
           {/* Summary Cards */}
-          <View className="flex-row justify-between mb-4">
+          <View
+            className={
+              usesLargeTextLayout
+                ? 'justify-between mb-4'
+                : 'flex-row justify-between mb-4'
+            }
+          >
             <View
               style={{ backgroundColor: colors.surface }}
-              className="flex-1 p-4 rounded-xl mr-2 shadow-sm"
+              className={
+                usesLargeTextLayout
+                  ? 'p-4 rounded-xl mb-2 shadow-sm'
+                  : 'flex-1 p-4 rounded-xl mr-2 shadow-sm'
+              }
             >
               <Text
                 className="text-2xl font-bold"
@@ -319,7 +343,11 @@ export default function StatsScreen({ navigation }: any) {
             </View>
             <View
               style={{ backgroundColor: colors.surface }}
-              className="flex-1 p-4 rounded-xl ml-2 shadow-sm"
+              className={
+                usesLargeTextLayout
+                  ? 'p-4 rounded-xl shadow-sm'
+                  : 'flex-1 p-4 rounded-xl ml-2 shadow-sm'
+              }
             >
               <Text
                 className="text-2xl font-bold"
@@ -333,10 +361,20 @@ export default function StatsScreen({ navigation }: any) {
             </View>
           </View>
 
-          <View className="flex-row justify-between mb-4">
+          <View
+            className={
+              usesLargeTextLayout
+                ? 'justify-between mb-4'
+                : 'flex-row justify-between mb-4'
+            }
+          >
             <View
               style={{ backgroundColor: colors.surface }}
-              className="flex-1 p-4 rounded-xl mr-2 shadow-sm"
+              className={
+                usesLargeTextLayout
+                  ? 'p-4 rounded-xl mb-2 shadow-sm'
+                  : 'flex-1 p-4 rounded-xl mr-2 shadow-sm'
+              }
             >
               <Text
                 className="text-2xl font-bold"
@@ -350,7 +388,11 @@ export default function StatsScreen({ navigation }: any) {
             </View>
             <View
               style={{ backgroundColor: colors.surface }}
-              className="flex-1 p-4 rounded-xl ml-2 shadow-sm"
+              className={
+                usesLargeTextLayout
+                  ? 'p-4 rounded-xl shadow-sm'
+                  : 'flex-1 p-4 rounded-xl ml-2 shadow-sm'
+              }
             >
               <Text
                 className="text-2xl font-bold"
@@ -690,7 +732,12 @@ export default function StatsScreen({ navigation }: any) {
                   color={colors.primary.foreground}
                   style={{ marginRight: 6 }}
                 />
-                <Text style={{ color: colors.primary.foreground, fontWeight: '500' }}>
+                <Text
+                  style={{
+                    color: colors.primary.foreground,
+                    fontWeight: '500',
+                  }}
+                >
                   {showAllExercises
                     ? 'Show Less'
                     : `Show ${uniqueExercises.length - 5} More`}
