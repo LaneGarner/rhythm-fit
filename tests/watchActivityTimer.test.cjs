@@ -50,3 +50,93 @@ test('Watch elapsed derives from the command time and preserves paused duration'
   assert.equal(watchTimerElapsed(timer, 999000), 120);
   assert.equal(watchTimerElapsed(timer, 0), 0);
 });
+
+// Characterization of edge cases, pinned before the shared-helpers move (#66).
+test('Watch command identity fields accept 1 to 1024 characters', () => {
+  for (const key of ['id', 'baseRevision', 'activityId', 'setId']) {
+    const longest = action({ [key]: 'x'.repeat(1024) });
+    assert.deepEqual(parseWatchTimerAction(JSON.stringify(longest)), longest);
+    assert.equal(
+      parseWatchTimerAction(
+        JSON.stringify(action({ [key]: 'x'.repeat(1025) }))
+      ),
+      null
+    );
+    assert.equal(
+      parseWatchTimerAction(JSON.stringify(action({ [key]: 42 }))),
+      null
+    );
+    const missing = action();
+    delete missing[key];
+    assert.equal(parseWatchTimerAction(JSON.stringify(missing)), null);
+  }
+});
+test('Watch command times accept zero and fractions but not negatives or non-numbers', () => {
+  const zero = action({ at: 0, elapsed: 0 });
+  assert.deepEqual(parseWatchTimerAction(JSON.stringify(zero)), zero);
+  const fraction = action({ at: 65000.5, elapsed: 64.25 });
+  assert.deepEqual(parseWatchTimerAction(JSON.stringify(fraction)), fraction);
+  for (const extra of [
+    { at: -1 },
+    { at: null },
+    { elapsed: '64' },
+    { elapsed: null },
+  ]) {
+    assert.equal(parseWatchTimerAction(JSON.stringify(action(extra))), null);
+  }
+  // JSON has no Infinity or NaN; they serialize as null and are rejected.
+  assert.equal(
+    parseWatchTimerAction(JSON.stringify(action({ at: Infinity }))),
+    null
+  );
+  assert.equal(
+    parseWatchTimerAction(JSON.stringify(action({ elapsed: NaN }))),
+    null
+  );
+});
+test('Watch command parsing rejects non-object JSON and keeps unknown fields', () => {
+  for (const json of [
+    '',
+    '1',
+    '"stop"',
+    '[]',
+    'null',
+    'true',
+    '{"version":"1"}',
+  ])
+    assert.equal(parseWatchTimerAction(json), null);
+  const extra = { ...action(), source: 'watch' };
+  assert.deepEqual(parseWatchTimerAction(JSON.stringify(extra)), extra);
+  assert.equal(
+    parseWatchTimerAction(JSON.stringify(action({ command: 'START' }))),
+    null
+  );
+});
+test('Watch elapsed clamps to the duration and to zero, and floors partial seconds', () => {
+  const base = {
+    duration: 60,
+    elapsed: 0,
+    isRunning: true,
+    startedAt: 10000,
+  };
+  assert.equal(watchTimerElapsed(base, 10999), 0);
+  assert.equal(watchTimerElapsed(base, 11000), 1);
+  assert.equal(watchTimerElapsed(base, 70000), 60);
+  assert.equal(watchTimerElapsed(base, 70001), 60);
+  // A start time after "now" (clock skew) never goes negative.
+  assert.equal(watchTimerElapsed(base, 5000), 0);
+  const paused = { ...base, isRunning: false };
+  assert.equal(watchTimerElapsed({ ...paused, elapsed: 12.9 }, 0), 12);
+  assert.equal(watchTimerElapsed({ ...paused, elapsed: 99 }, 0), 60);
+  assert.equal(watchTimerElapsed({ ...paused, elapsed: -3 }, 0), 0);
+  assert.equal(watchTimerElapsed({ ...base, duration: 0 }, 99000), 0);
+});
+test('a running Watch timer without a start time reports its stored elapsed', () => {
+  const timer = {
+    duration: 120,
+    elapsed: 30,
+    isRunning: true,
+    startedAt: null,
+  };
+  assert.equal(watchTimerElapsed(timer, 999000), 30);
+});
