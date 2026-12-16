@@ -12,7 +12,7 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
-function harness() {
+function harness({ realtimeRunning = false } = {}) {
   const hydration = deferred();
   const download = deferred();
   const slots = [];
@@ -112,6 +112,7 @@ function harness() {
     '../services/libraryService': { fetchLibrary: async () => {} },
     '../redux/store': { store: { getState: () => state } },
     '../utils/storage': { loadTutorialCompleted: async () => true },
+    './useRealtimeSync': { realtimeOwnsForegroundSync: () => realtimeRunning },
   };
   vm.runInNewContext(
     ts.transpileModule(
@@ -198,6 +199,19 @@ test('foregrounding before local hydration cannot begin an empty-history sync', 
   await h.flush();
   assert.equal(h.syncCalls.length, 2);
   assert.equal(h.syncCalls[1][1][0].id, 'old-history');
+  h.download.resolve();
+  await h.flush();
+});
+
+test('foregrounding leaves the sync to realtime while realtime runs', async () => {
+  const h = harness({ realtimeRunning: true });
+  await h.flush();
+  h.hydration.resolve([{ id: 'old-history' }]);
+  await h.flush();
+  assert.equal(h.syncCalls.length, 1);
+  h.foreground();
+  await h.flush();
+  assert.equal(h.syncCalls.length, 1);
   h.download.resolve();
   await h.flush();
 });

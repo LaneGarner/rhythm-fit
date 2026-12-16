@@ -57,6 +57,93 @@ export async function fetchPreferences(
   }
 }
 
+export interface ServerPreferencesRefresh {
+  /** Date.now() when the request was sent. */
+  requestedAt: number;
+  /** False once the caller no longer wants the result (re-check after any
+   * await, before writing). */
+  isCurrent: () => boolean;
+}
+type ServerPreferencesListener = (
+  preferences: ServerPreferences,
+  refresh: ServerPreferencesRefresh
+) => void;
+const serverPreferencesListeners = new Set<ServerPreferencesListener>();
+
+/**
+ * Registers a listener for preferences refreshed from the server outside the
+ * launch load (for example after a Realtime change to the profile row).
+ * Returns the unsubscribe function.
+ */
+export function subscribeToServerPreferences(
+  listener: ServerPreferencesListener
+): () => void {
+  serverPreferencesListeners.add(listener);
+  return () => {
+    serverPreferencesListeners.delete(listener);
+  };
+}
+
+/**
+ * Fetches preferences and hands them to every subscriber, unless
+ * `shouldApply` says the result is no longer wanted.
+ */
+export async function refreshServerPreferences(
+  accessToken: string,
+  shouldApply: () => boolean = () => true
+): Promise<void> {
+  const requestedAt = Date.now();
+  const preferences = await fetchPreferences(accessToken);
+  if (!preferences || !shouldApply()) return;
+  const refresh = { requestedAt, isCurrent: shouldApply };
+  for (const listener of serverPreferencesListeners) {
+    listener(preferences, refresh);
+  }
+}
+
+/**
+ * Tracks this device's preference saves per field, so a refresh does not
+ * overwrite a field whose save is still in flight, whose save landed after
+ * the refresh's request was sent (that response may predate the save), or
+ * whose last save failed. A failed field stays protected until a later save
+ * of it succeeds; it is not uploaded again on its own.
+ */
+export function createPreferenceSaveTracker<Field extends string>() {
+  const inFlight = new Map<Field, number>();
+  const settledAt = new Map<Field, number>();
+  const started = new Map<Field, number>();
+  const lastSettled = new Map<Field, number>();
+  const failed = new Set<Field>();
+  return {
+    /** `save` resolves to whether the server accepted the change. */
+    async track(field: Field, save: () => Promise<boolean>): Promise<void> {
+      const seq = (started.get(field) ?? 0) + 1;
+      started.set(field, seq);
+      inFlight.set(field, (inFlight.get(field) ?? 0) + 1);
+      let saved = false;
+      try {
+        saved = await save();
+      } finally {
+        inFlight.set(field, (inFlight.get(field) ?? 1) - 1);
+        settledAt.set(field, Date.now());
+        // A save that finishes after a newer one does not decide the state.
+        if (seq > (lastSettled.get(field) ?? 0)) {
+          lastSettled.set(field, seq);
+          if (saved) failed.delete(field);
+          else failed.add(field);
+        }
+      }
+    },
+    isBusy(field: Field, requestedAt: number): boolean {
+      return (
+        failed.has(field) ||
+        (inFlight.get(field) ?? 0) > 0 ||
+        (settledAt.get(field) ?? -Infinity) >= requestedAt
+      );
+    },
+  };
+}
+
 export async function updatePreferences(
   accessToken: string,
   updates: {

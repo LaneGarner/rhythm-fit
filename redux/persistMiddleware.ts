@@ -7,6 +7,8 @@ const PERSIST_ACTIONS = [
   'activities/updateActivity',
   'activities/batchUpdateActivities',
   'activities/applyCoachCalendarPatch',
+  'activities/applyRemoteActivity',
+  'activities/applyRemoteActivities',
   'activities/deleteActivity',
   'activities/deleteActivitiesForDate',
   'activities/setActivities',
@@ -19,6 +21,13 @@ const PERSIST_ACTIONS = [
   'activities/removeFromSuperset',
   'activities/breakSuperset',
   'activities/swapSupersetOrder',
+];
+
+// Echoes of this device's own uploads arrive as remote rows that change
+// nothing. Skip the write when such an action leaves the state as it was.
+const SKIP_WHEN_UNCHANGED = [
+  'activities/applyRemoteActivity',
+  'activities/applyRemoteActivities',
 ];
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -36,6 +45,7 @@ export const persistMiddleware: Middleware = store => {
     if (state !== 'active') flush();
   });
   return next => action => {
+    const previousActivities = store.getState().activities.data;
     const result = next(action);
 
     if (
@@ -43,7 +53,11 @@ export const persistMiddleware: Middleware = store => {
       action !== null &&
       'type' in action &&
       typeof (action as { type: unknown }).type === 'string' &&
-      PERSIST_ACTIONS.includes((action as { type: string }).type)
+      PERSIST_ACTIONS.includes((action as { type: string }).type) &&
+      !(
+        SKIP_WHEN_UNCHANGED.includes((action as { type: string }).type) &&
+        store.getState().activities.data === previousActivities
+      )
     ) {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
