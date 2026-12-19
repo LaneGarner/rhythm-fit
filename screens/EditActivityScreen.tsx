@@ -287,6 +287,8 @@ export default function EditActivityScreen({ navigation, route }: any) {
   }, [snapshotCurrentForm]);
 
   const handleSupersetSaveAll = useCallback(async () => {
+    // Invalid typed set values show inline in the form and block saving.
+    if (formRef.current && !formRef.current.validateSets()) return;
     const snapshot = snapshotCurrentForm();
     const merged = new Map(editedActivities);
     if (snapshot) {

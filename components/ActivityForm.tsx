@@ -36,6 +36,7 @@ import {
   TrackingField,
 } from '../shared/activity';
 import ActivityNameInput from './ActivityNameInput';
+import InlineError from './InlineError';
 import DurationPickerModal from './DurationPickerModal';
 import NumericWheelModal from './NumericWheelModal';
 import PlateCalculatorModal from './PlateCalculatorModal';
@@ -44,6 +45,12 @@ import PlateIcon from './PlateIcon';
 import { ProgressionSection } from './ProgressionSection';
 import RecurringActivityModal from './RecurringActivityModal';
 import { secondsToTimeString } from '../utils/timeFormat';
+import {
+  parseSetDistance,
+  resolveSetInputs,
+  setFieldErrorKey,
+  type SetNumberField,
+} from '../shared/inputValidation';
 
 interface ActivityFormProps {
   mode: 'create' | 'edit';
@@ -66,6 +73,8 @@ interface ActivityFormProps {
 
 export interface ActivityFormHandle {
   getCurrentActivity(): Activity | null;
+  /** Shows inline errors for invalid set values; false if any. */
+  validateSets(): boolean;
 }
 
 function ActivityForm(
@@ -246,6 +255,9 @@ function ActivityForm(
       newErrors.type = 'Required field';
     }
 
+    const resolved = resolveSetInputs(sets, distanceText);
+    Object.assign(newErrors, resolved.errors);
+
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
       return;
@@ -258,7 +270,7 @@ function ActivityForm(
       name: activityName.trim(),
       completed: initialActivity?.completed || false,
       notes: notes.trim() || undefined,
-      sets: sets,
+      sets: resolved.sets,
       recurring: recurringConfig || undefined,
       trackingFields: trackingFields,
       workoutLocation: showWorkoutLocation ? workoutLocation : undefined,
@@ -283,7 +295,7 @@ function ActivityForm(
         name: activityName.trim(),
         completed: initialActivity?.completed || false,
         notes: notes.trim() || undefined,
-        sets: sets,
+        sets: resolveSetInputs(sets, distanceText).sets,
         recurring: recurringConfig || undefined,
         trackingFields: trackingFields,
         workoutLocation: showWorkoutLocation ? workoutLocation : undefined,
@@ -291,6 +303,12 @@ function ActivityForm(
         supersetPosition: initialActivity?.supersetPosition,
         order: initialActivity?.order,
       }),
+      validateSets: () => {
+        const { errors: invalid } = resolveSetInputs(sets, distanceText);
+        if (Object.keys(invalid).length === 0) return true;
+        setErrors(previous => ({ ...previous, ...invalid }));
+        return false;
+      },
     }),
     [
       initialActivity,
@@ -299,12 +317,23 @@ function ActivityForm(
       activityName,
       notes,
       sets,
+      distanceText,
       recurringConfig,
       trackingFields,
       showWorkoutLocation,
       workoutLocation,
     ]
   );
+
+  const clearSetFieldError = (setId: string, field: SetNumberField) => {
+    const key = setFieldErrorKey(setId, field);
+    setErrors(previous => {
+      if (!(key in previous)) return previous;
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+  };
 
   const handleNameSelect = (name: string, type?: string) => {
     setActivityName(name);
@@ -379,6 +408,7 @@ function ActivityForm(
   ) => {
     const set = sets.find(item => item.id === setId);
     if (!set) return;
+    clearSetFieldError(setId, field);
 
     if (mode === 'edit') {
       setBulkEdit(previous => {
@@ -872,6 +902,7 @@ function ActivityForm(
                                   ...prev,
                                   [set.id]: text,
                                 }));
+                                clearSetFieldError(set.id, 'distance');
                                 return;
                               }
                               handleUpdateSet(set.id, {
@@ -882,10 +913,18 @@ function ActivityForm(
                               if (field === 'distance') {
                                 const text = distanceText[set.id];
                                 if (text != null) {
+                                  const distance = parseSetDistance(text);
+                                  if (!distance.ok) {
+                                    // Keep the text so it can be fixed.
+                                    setErrors(previous => ({
+                                      ...previous,
+                                      [setFieldErrorKey(set.id, 'distance')]:
+                                        distance.error,
+                                    }));
+                                    return;
+                                  }
                                   handleUpdateSet(set.id, {
-                                    distance: text
-                                      ? parseFloat(text)
-                                      : undefined,
+                                    distance: distance.value,
                                   });
                                   setDistanceText(prev => {
                                     const next = { ...prev };
@@ -905,16 +944,26 @@ function ActivityForm(
                             onSubmitEditing={() => Keyboard.dismiss()}
                             onFocus={() => {
                               if (field === 'distance') {
-                                setDistanceText(prev => ({
-                                  ...prev,
-                                  [set.id]:
-                                    value != null ? value.toString() : '',
-                                }));
+                                // Keep invalid text from a previous blur.
+                                setDistanceText(prev =>
+                                  prev[set.id] != null
+                                    ? prev
+                                    : {
+                                        ...prev,
+                                        [set.id]:
+                                          value != null ? value.toString() : '',
+                                      }
+                                );
                               }
                               setTimeout(() => {
                                 scrollToSetInput(`${set.id}-${field}`);
                               }, 100);
                             }}
+                          />
+                        )}
+                        {field !== 'band' && (
+                          <InlineError
+                            message={errors[setFieldErrorKey(set.id, field)]}
                           />
                         )}
                       </View>

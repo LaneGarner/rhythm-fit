@@ -602,6 +602,35 @@ describe('bulk delete and move', () => {
     expect(screen.queryByText('Edit')).toBeOnTheScreen();
   });
 
+  it.each([
+    ['', 'Enter a date.'],
+    ['2026-3-9', 'Use the format YYYY-MM-DD, for example 2026-03-14.'],
+    ['2026-02-30', "2026-02-30 isn't a real date."],
+  ])(
+    'keeps the move modal open with an inline error for %p (#76)',
+    async (text, error) => {
+      await renderDay();
+      pressHeaderButton('Edit');
+      fireEvent.press(screen.getByText('Curl'));
+      fireEvent.press(screen.getByText('Change Date'));
+      fireEvent.changeText(screen.getByPlaceholderText('YYYY-MM-DD'), text);
+      fireEvent.press(screen.getByRole('button', { name: 'Move' }));
+      expect(screen.getByText(error)).toBeOnTheScreen();
+      expect(screen.getByPlaceholderText('YYYY-MM-DD')).toBeOnTheScreen();
+      expect(stored('curl').date).toBe(SEED_DATE);
+      expect(alert).not.toHaveBeenCalled();
+
+      // Editing clears the error; a valid date then moves.
+      fireEvent.changeText(
+        screen.getByPlaceholderText('YYYY-MM-DD'),
+        '2026-03-09'
+      );
+      expect(screen.queryByText(error)).toBeNull();
+      fireEvent.press(screen.getByRole('button', { name: 'Move' }));
+      expect(stored('curl').date).toBe('2026-03-09');
+    }
+  );
+
   it('pluralizes the delete confirmation', async () => {
     await renderDay();
     pressHeaderButton('Edit');

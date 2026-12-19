@@ -16,6 +16,8 @@ import {
   RecurringPattern,
 } from '../shared/activity';
 import { usePreferences } from '../context/PreferencesContext';
+import { validateOccurrences } from '../shared/inputValidation';
+import InlineError from './InlineError';
 
 interface RecurringActivityModalProps {
   visible: boolean;
@@ -60,6 +62,9 @@ export default function RecurringActivityModal({
   const [frequency, setFrequency] = useState<RecurringFrequency>('every');
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
   const [occurrences, setOccurrences] = useState<string>('4');
+  const [occurrencesError, setOccurrencesError] = useState<string | null>(
+    null
+  );
 
   const daysOfWeek = useMemo(
     () =>
@@ -72,6 +77,7 @@ export default function RecurringActivityModal({
   // Initialize state from initialConfig or auto-select current day
   useEffect(() => {
     if (visible) {
+      setOccurrencesError(null);
       if (initialConfig) {
         setPattern(initialConfig.pattern);
         setFrequency(initialConfig.frequency);
@@ -96,14 +102,35 @@ export default function RecurringActivityModal({
     );
   };
 
+  // The limit and wording depend on the pattern, so re-check on next Save.
+  useEffect(() => {
+    setOccurrencesError(null);
+  }, [pattern, frequency]);
+
+  const showsOccurrences = !(pattern === 'weekly' && frequency === 'this');
+
   const handleSave = () => {
+    let occurrenceCount = parseInt(occurrences) || 4;
+    if (showsOccurrences) {
+      // The modal labels every non-daily pattern in weeks.
+      const result = validateOccurrences(
+        occurrences,
+        pattern === 'daily' ? 'daily' : 'weekly'
+      );
+      if (!result.ok) {
+        setOccurrencesError(result.error);
+        scrollToOccurrencesInput();
+        return;
+      }
+      occurrenceCount = result.value;
+    }
     const config: RecurringConfig = {
       pattern,
       frequency,
       daysOfWeek: pattern === 'weekly' ? selectedDays : undefined,
       // Preserve original start date when editing, otherwise use the new start date
       startDate: initialConfig?.startDate || startDate,
-      occurrences: parseInt(occurrences) || 4,
+      occurrences: occurrenceCount,
     };
     onSave(config);
     onClose();
@@ -140,7 +167,7 @@ export default function RecurringActivityModal({
             >
               Recurring Activity
             </Text>
-            <TouchableOpacity onPress={handleSave}>
+            <TouchableOpacity onPress={handleSave} accessibilityRole="button">
               <Text
                 className="text-lg font-semibold" style={{ color: colors.primary.foreground }}
               >
@@ -339,7 +366,7 @@ export default function RecurringActivityModal({
           )}
 
           {/* Duration */}
-          {pattern === 'weekly' && frequency === 'this' ? null : (
+          {!showsOccurrences ? null : (
             <View className="mb-6">
               <Text
                 className={`text-lg font-semibold mb-3 ${isDark ? 'text-white' : 'text-gray-900'}`}
@@ -348,19 +375,31 @@ export default function RecurringActivityModal({
               </Text>
               <TextInput
                 value={occurrences}
-                onChangeText={setOccurrences}
-                keyboardType="numeric"
+                onChangeText={text => {
+                  setOccurrences(text);
+                  setOccurrencesError(null);
+                }}
+                keyboardType="number-pad"
+                accessibilityLabel={
+                  pattern === 'daily' ? 'How many days?' : 'How many weeks?'
+                }
                 className={`px-3 py-2 border rounded-lg ${
                   isDark
                     ? 'bg-zinc-700 border-zinc-600 text-white'
                     : 'bg-white border-gray-300 text-gray-900'
                 }`}
+                style={
+                  occurrencesError
+                    ? { borderColor: colors.error.foreground }
+                    : undefined
+                }
                 placeholder="4"
                 placeholderTextColor={colors.textSecondary}
                 onFocus={scrollToOccurrencesInput}
                 returnKeyType="done"
                 onSubmitEditing={() => Keyboard.dismiss()}
               />
+              <InlineError message={occurrencesError} />
             </View>
           )}
         </ScrollView>

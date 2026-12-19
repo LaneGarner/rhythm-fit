@@ -11,11 +11,13 @@ import {
 import DurationPickerModal from './DurationPickerModal';
 import NumericWheelModal from './NumericWheelModal';
 import PlateIcon from './PlateIcon';
+import InlineError from './InlineError';
 import SetCompletionButton from './SetCompletionButton';
 import { usePreferences } from '../context/PreferencesContext';
 import { useTheme } from '../theme/ThemeContext';
 import { ActivityType, SetData, TrackingField } from '../shared/activity';
 import { secondsToTimeString } from '../utils/timeFormat';
+import { parseSetDistance } from '../shared/inputValidation';
 
 export interface SetCardProps {
   set: SetData;
@@ -64,6 +66,7 @@ export default function SetCard({
     'reps' | 'weight' | null
   >(null);
   const [distanceText, setDistanceText] = useState<Record<string, string>>({});
+  const [distanceError, setDistanceError] = useState<string | null>(null);
   // Picker triggers, so focus can return to them when a picker closes.
   const timeTriggerRef = useRef<View>(null);
   const repsTriggerRef = useRef<View>(null);
@@ -305,6 +308,7 @@ export default function SetCard({
                         ...prev,
                         [set.id]: text,
                       }));
+                      setDistanceError(null);
                       return;
                     }
                     onUpdateSet(set.id, {
@@ -315,9 +319,13 @@ export default function SetCard({
                     if (field === 'distance') {
                       const text = distanceText[set.id];
                       if (text != null) {
-                        onUpdateSet(set.id, {
-                          distance: text ? parseFloat(text) : undefined,
-                        });
+                        const distance = parseSetDistance(text);
+                        if (!distance.ok) {
+                          // Keep the text so it can be fixed.
+                          setDistanceError(distance.error);
+                          return;
+                        }
+                        onUpdateSet(set.id, { distance: distance.value });
                         setDistanceText(prev => {
                           const next = { ...prev };
                           delete next[set.id];
@@ -339,10 +347,15 @@ export default function SetCard({
                   onSubmitEditing={() => Keyboard.dismiss()}
                   onFocus={() => {
                     if (field === 'distance') {
-                      setDistanceText(prev => ({
-                        ...prev,
-                        [set.id]: value != null ? value.toString() : '',
-                      }));
+                      // Keep invalid text from a previous blur.
+                      setDistanceText(prev =>
+                        prev[set.id] != null
+                          ? prev
+                          : {
+                              ...prev,
+                              [set.id]: value != null ? value.toString() : '',
+                            }
+                      );
                     }
                     if (onInputFocus) {
                       setTimeout(() => {
@@ -351,6 +364,9 @@ export default function SetCard({
                     }
                   }}
                 />
+              )}
+              {field === 'distance' && !readOnly && (
+                <InlineError message={distanceError} />
               )}
             </View>
           );
