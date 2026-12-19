@@ -14,7 +14,13 @@ export function returnAccessibilityFocus(ref?: RefObject<unknown>) {
   setTimeout(() => {
     const node = ref.current;
     if (!node) return;
-    const tag = findNodeHandle(node as Parameters<typeof findNodeHandle>[0]);
+    let tag: number | null = null;
+    try {
+      tag = findNodeHandle(node as Parameters<typeof findNodeHandle>[0]);
+    } catch {
+      // The control unmounted while the modal was closing.
+      return;
+    }
     if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
   }, MODAL_CLOSE_DELAY_MS);
 }

@@ -52,6 +52,8 @@ export default function EditActivityScreen({ navigation, route }: any) {
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [formKey, setFormKey] = useState(0);
   const formRef = useRef<ActivityFormHandle>(null);
+  // Hides the header's Cancel and Save while a form picker sheet is open.
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   // Get current superset activities from Redux (live)
   const supersetActivitiesFromRedux = useMemo(() => {
@@ -582,10 +584,14 @@ export default function EditActivityScreen({ navigation, route }: any) {
       <AppHeader
         clearsTopTabBar
         leftAction={
-          <HeaderButton label="Cancel" onPress={handleSupersetCancel} />
+          pickerOpen ? undefined : (
+            <HeaderButton label="Cancel" onPress={handleSupersetCancel} />
+          )
         }
         rightAction={
-          <HeaderButton label="Save" onPress={handleSupersetSaveAll} />
+          pickerOpen ? undefined : (
+            <HeaderButton label="Save" onPress={handleSupersetSaveAll} />
+          )
         }
       >
         <Text
@@ -769,6 +775,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
             hideHeader
             hideDate
             hideRecurring
+            onPickerOpenChange={setPickerOpen}
           />
         ) : currentActivity ? (
           <ActivityForm
@@ -783,6 +790,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
             hideHeader
             hideDate
             hideRecurring
+            onPickerOpenChange={setPickerOpen}
           />
         ) : null}
       </View>

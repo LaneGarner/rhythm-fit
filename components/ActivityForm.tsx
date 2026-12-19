@@ -69,6 +69,8 @@ interface ActivityFormProps {
   hideDate?: boolean;
   hideHeader?: boolean;
   hideRecurring?: boolean;
+  /** Called when a wheel or date picker sheet opens or closes. */
+  onPickerOpenChange?: (open: boolean) => void;
 }
 
 export interface ActivityFormHandle {
@@ -95,6 +97,7 @@ function ActivityForm(
     hideDate,
     hideHeader,
     hideRecurring,
+    onPickerOpenChange,
   }: ActivityFormProps,
   ref: React.Ref<ActivityFormHandle>
 ) {
@@ -150,6 +153,17 @@ function ActivityForm(
     setId: string;
     field: 'reps' | 'weight';
   } | null>(null);
+
+  // While a picker sheet is open, the header's Cancel and Save are hidden
+  // rather than left dimmed behind the backdrop (#76).
+  const pickerOpen =
+    showDatePicker || durationPickerSetId !== null || wheelTarget !== null;
+  const onPickerOpenChangeRef = useRef(onPickerOpenChange);
+  onPickerOpenChangeRef.current = onPickerOpenChange;
+  useEffect(() => {
+    onPickerOpenChangeRef.current?.(pickerOpen);
+  }, [pickerOpen]);
+  useEffect(() => () => onPickerOpenChangeRef.current?.(false), []);
 
   const notesInputRef = useRef<TextInput>(null);
   const scrollViewRef = useRef<ScrollView>(null);
@@ -479,8 +493,19 @@ function ActivityForm(
       {!hideHeader && (
         <AppHeader
           clearsTopTabBar
-          leftAction={<HeaderButton label="Cancel" onPress={onCancel} />}
-          rightAction={<HeaderButton label={saveButtonLabel || 'Save'} onPress={handleSave} />}
+          leftAction={
+            pickerOpen ? undefined : (
+              <HeaderButton label="Cancel" onPress={onCancel} />
+            )
+          }
+          rightAction={
+            pickerOpen ? undefined : (
+              <HeaderButton
+                label={saveButtonLabel || 'Save'}
+                onPress={handleSave}
+              />
+            )
+          }
         >
           <Text style={{ fontSize: 17, fontWeight: '600', color: colors.text, textAlign: 'center' }}>
             {headerTitle || (mode === 'create' ? 'New Activity' : 'Edit Activity')}
