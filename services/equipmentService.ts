@@ -1,7 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_URL, getApiEndpoint } from '../config/api';
+import { createSerialQueue } from '../utils/serialQueue';
 
 const EQUIPMENT_KEY = 'rhythm_equipment_config';
+// Serializes each read-modify-write of the cache, so a refresh and a local
+// change cannot overwrite each other. Never held across a network call.
+const withCache = createSerialQueue();
 
 export interface Barbell {
   id: string;
@@ -91,23 +95,27 @@ export async function addBarbell(
   accessToken: string | null,
   barbell: Omit<Barbell, 'id'>
 ): Promise<{ success: boolean; error?: string }> {
-  const config = await getCachedEquipment();
-
-  // Check for duplicate name
-  const exists = config.barbells.some(
-    b => b.name.toLowerCase() === barbell.name.toLowerCase()
-  );
-  if (exists) {
-    return { success: false, error: 'Barbell with this name already exists' };
-  }
-
   // Add with temporary ID
   const newBarbell: Barbell = {
     ...barbell,
     id: `temp_${Date.now()}`,
   };
-  config.barbells.push(newBarbell);
-  await cacheEquipment(config);
+  const added = await withCache(async () => {
+    const config = await getCachedEquipment();
+
+    // Check for duplicate name
+    const exists = config.barbells.some(
+      b => b.name.toLowerCase() === barbell.name.toLowerCase()
+    );
+    if (exists) return false;
+
+    config.barbells.push(newBarbell);
+    await cacheEquipment(config);
+    return true;
+  });
+  if (!added) {
+    return { success: false, error: 'Barbell with this name already exists' };
+  }
 
   // Sync to server if authenticated
   if (accessToken && API_URL) {
@@ -129,14 +137,16 @@ export async function addBarbell(
       if (response.ok) {
         const data = await response.json();
         // Update cache with server-generated ID
-        const updatedConfig = await getCachedEquipment();
-        const idx = updatedConfig.barbells.findIndex(
-          b => b.id === newBarbell.id
-        );
-        if (idx !== -1) {
-          updatedConfig.barbells[idx] = data.item;
-          await cacheEquipment(updatedConfig);
-        }
+        await withCache(async () => {
+          const updatedConfig = await getCachedEquipment();
+          const idx = updatedConfig.barbells.findIndex(
+            b => b.id === newBarbell.id
+          );
+          if (idx !== -1) {
+            updatedConfig.barbells[idx] = data.item;
+            await cacheEquipment(updatedConfig);
+          }
+        });
       }
     } catch (err) {
       console.error('Failed to sync barbell to server:', err);
@@ -151,15 +161,17 @@ export async function removeBarbell(
   accessToken: string | null,
   barbellId: string
 ): Promise<boolean> {
-  const config = await getCachedEquipment();
-  config.barbells = config.barbells.filter(b => b.id !== barbellId);
+  await withCache(async () => {
+    const config = await getCachedEquipment();
+    config.barbells = config.barbells.filter(b => b.id !== barbellId);
 
-  // If removed barbell was selected, select first available
-  if (config.selectedBarbellId === barbellId) {
-    config.selectedBarbellId = config.barbells[0]?.id || null;
-  }
+    // If removed barbell was selected, select first available
+    if (config.selectedBarbellId === barbellId) {
+      config.selectedBarbellId = config.barbells[0]?.id || null;
+    }
 
-  await cacheEquipment(config);
+    await cacheEquipment(config);
+  });
 
   // Sync to server if authenticated and not a temp ID
   if (accessToken && API_URL && !barbellId.startsWith('temp_')) {
@@ -184,27 +196,31 @@ export async function addPlate(
   weight: number,
   asPair: boolean = true
 ): Promise<{ success: boolean; error?: string }> {
-  const config = await getCachedEquipment();
-
-  // Check if plate with this weight already exists
-  const existingPlate = config.plates.find(p => p.weight === weight);
-  if (existingPlate) {
-    // Just increase count
-    existingPlate.count += asPair ? 2 : 1;
-    await cacheEquipment(config);
-    return { success: true };
-  }
-
-  // Add new plate with temporary ID
+  // New plate with temporary ID
   const newPlate: Plate = {
     id: `temp_${Date.now()}`,
     weight,
     count: asPair ? 2 : 1,
   };
-  config.plates.push(newPlate);
-  // Sort plates by weight
-  config.plates.sort((a, b) => a.weight - b.weight);
-  await cacheEquipment(config);
+  const isNew = await withCache(async () => {
+    const config = await getCachedEquipment();
+
+    // Check if plate with this weight already exists
+    const existingPlate = config.plates.find(p => p.weight === weight);
+    if (existingPlate) {
+      // Just increase count
+      existingPlate.count += asPair ? 2 : 1;
+      await cacheEquipment(config);
+      return false;
+    }
+
+    config.plates.push(newPlate);
+    // Sort plates by weight
+    config.plates.sort((a, b) => a.weight - b.weight);
+    await cacheEquipment(config);
+    return true;
+  });
+  if (!isNew) return { success: true };
 
   // Sync to server if authenticated
   if (accessToken && API_URL) {
@@ -221,12 +237,14 @@ export async function addPlate(
       if (response.ok) {
         const data = await response.json();
         // Update cache with server-generated ID
-        const updatedConfig = await getCachedEquipment();
-        const idx = updatedConfig.plates.findIndex(p => p.id === newPlate.id);
-        if (idx !== -1) {
-          updatedConfig.plates[idx] = data.item;
-          await cacheEquipment(updatedConfig);
-        }
+        await withCache(async () => {
+          const updatedConfig = await getCachedEquipment();
+          const idx = updatedConfig.plates.findIndex(p => p.id === newPlate.id);
+          if (idx !== -1) {
+            updatedConfig.plates[idx] = data.item;
+            await cacheEquipment(updatedConfig);
+          }
+        });
       }
     } catch (err) {
       console.error('Failed to sync plate to server:', err);
@@ -241,9 +259,11 @@ export async function removePlate(
   accessToken: string | null,
   plateId: string
 ): Promise<boolean> {
-  const config = await getCachedEquipment();
-  config.plates = config.plates.filter(p => p.id !== plateId);
-  await cacheEquipment(config);
+  await withCache(async () => {
+    const config = await getCachedEquipment();
+    config.plates = config.plates.filter(p => p.id !== plateId);
+    await cacheEquipment(config);
+  });
 
   // Sync to server if authenticated and not a temp ID
   if (accessToken && API_URL && !plateId.startsWith('temp_')) {
@@ -268,13 +288,17 @@ export async function updatePlateCount(
   plateId: string,
   count: number
 ): Promise<boolean> {
-  const config = await getCachedEquipment();
-  const plate = config.plates.find(p => p.id === plateId);
+  const found = await withCache(async () => {
+    const config = await getCachedEquipment();
+    const plate = config.plates.find(p => p.id === plateId);
 
-  if (!plate) return false;
+    if (!plate) return false;
 
-  plate.count = Math.max(0, count);
-  await cacheEquipment(config);
+    plate.count = Math.max(0, count);
+    await cacheEquipment(config);
+    return true;
+  });
+  if (!found) return false;
 
   // Sync to server if authenticated and not a temp ID
   if (accessToken && API_URL && !plateId.startsWith('temp_')) {
@@ -297,14 +321,18 @@ export async function updatePlateCount(
 
 // Set selected barbell (local only)
 export async function setSelectedBarbell(barbellId: string): Promise<void> {
-  const config = await getCachedEquipment();
-  config.selectedBarbellId = barbellId;
-  await cacheEquipment(config);
+  await withCache(async () => {
+    const config = await getCachedEquipment();
+    config.selectedBarbellId = barbellId;
+    await cacheEquipment(config);
+  });
 }
 
-// Fetch equipment from server and update cache
+// Fetch equipment from server and update cache. `shouldApply` lets a caller
+// drop a result it no longer wants (for example after sign-out started).
 export async function fetchEquipment(
-  accessToken: string
+  accessToken: string,
+  shouldApply: () => boolean = () => true
 ): Promise<EquipmentConfig> {
   if (!API_URL) {
     return getCachedEquipment();
@@ -320,13 +348,44 @@ export async function fetchEquipment(
 
     if (response.ok) {
       const data = await response.json();
-      const config: EquipmentConfig = {
-        barbells: data.barbells || DEFAULT_BARBELLS,
-        plates: data.plates || DEFAULT_PLATES,
-        selectedBarbellId: data.selectedBarbellId || 'olympic-mens',
-      };
-      await cacheEquipment(config);
-      return config;
+      return await withCache(async () => {
+        const cached = await getCachedEquipment();
+        const serverBarbells: Barbell[] = data.barbells || DEFAULT_BARBELLS;
+        const serverPlates: Plate[] = data.plates || DEFAULT_PLATES;
+        // Keep barbells and plates added on this device that have not reached
+        // the server.
+        const barbellNames = new Set(
+          serverBarbells.map(barbell => barbell.name.toLowerCase())
+        );
+        const plateWeights = new Set(serverPlates.map(plate => plate.weight));
+        const barbells = [
+          ...serverBarbells,
+          ...cached.barbells.filter(
+            barbell =>
+              barbell.id.startsWith('temp_') &&
+              !barbellNames.has(barbell.name.toLowerCase())
+          ),
+        ];
+        const plates = [
+          ...serverPlates,
+          ...cached.plates.filter(
+            plate =>
+              plate.id.startsWith('temp_') && !plateWeights.has(plate.weight)
+          ),
+        ].sort((a, b) => a.weight - b.weight);
+        // The server does not store the selected barbell. Keep this device's
+        // choice while that barbell still exists.
+        const kept = barbells.some(b => b.id === cached.selectedBarbellId)
+          ? cached.selectedBarbellId
+          : null;
+        const config: EquipmentConfig = {
+          barbells,
+          plates,
+          selectedBarbellId: data.selectedBarbellId || kept || 'olympic-mens',
+        };
+        if (shouldApply()) await cacheEquipment(config);
+        return config;
+      });
     }
   } catch (err) {
     console.error('Failed to fetch equipment:', err);

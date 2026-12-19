@@ -26,9 +26,14 @@ interface AuthContextType extends AuthState {
     email: string,
     password: string
   ) => Promise<{ error: AuthError | null }>;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<{ error: AuthError | null }>;
   resetPassword: (email: string) => Promise<{ error: AuthError | null }>;
   getAccessToken: () => string | null;
+  /**
+   * Sign-out attempts that failed and left the user signed in. Sign-out
+   * clears local sync state first, so sync restarts when this changes.
+   */
+  failedSignOuts: number;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -103,8 +108,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { error };
   }, []);
 
+  const [failedSignOuts, setFailedSignOuts] = useState(0);
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
+    try {
+      // supabase-js keeps the session when it returns most errors.
+      const { error } = await supabase.auth.signOut();
+      if (error) setFailedSignOuts(count => count + 1);
+      return { error };
+    } catch (err) {
+      setFailedSignOuts(count => count + 1);
+      throw err;
+    }
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {
@@ -123,6 +137,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     signOut,
     resetPassword,
     getAccessToken,
+    failedSignOuts,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

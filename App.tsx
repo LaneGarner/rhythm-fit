@@ -28,6 +28,7 @@ import { useOnboardingRedirect } from './hooks/useOnboardingRedirect';
 import { useAppInitialization } from './hooks/useAppInitialization';
 import { useNotificationScheduler } from './hooks/useNotificationScheduler';
 import { useOrientationLock } from './hooks/useOrientationLock';
+import { useRealtimeSync } from './hooks/useRealtimeSync';
 import {
   configureNotificationHandler,
   getPermissionStatus,
@@ -224,7 +225,9 @@ function AppContent({ navigationRef, shouldShowTutorial }: AppContentProps) {
 }
 
 function AppInitializer() {
-  const { isReady, shouldShowTutorial } = useAppInitialization();
+  const { isReady, shouldShowTutorial, activitiesLoaded } =
+    useAppInitialization();
+  useRealtimeSync(activitiesLoaded);
   const navigationRef =
     useRef<NavigationContainerRef<RootStackParamList>>(null);
 

@@ -30,7 +30,9 @@ import {
 import { useAuth } from './AuthContext';
 import { isBackendConfigured } from '../config/api';
 import {
+  createPreferenceSaveTracker,
   fetchPreferences,
+  subscribeToServerPreferences,
   updatePreferences,
 } from '../services/preferencesService';
 
@@ -209,19 +211,48 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
     loadPreferences();
   }, [isAuthenticated, authLoading, getAccessToken]);
 
-  const handleSetFirstDayOfWeek = useCallback(
-    async (day: WeekStartDay) => {
-      setFirstDayOfWeekState(day);
-      await saveFirstDayOfWeek(day);
-
-      if (isAuthenticated) {
-        const token = getAccessToken();
-        if (token) {
-          await updatePreferences(token, { firstDayOfWeek: day });
+  // Apply preferences refreshed after a launch (a Realtime profile change).
+  // Unlike the launch load, never upload anything here, and keep a field
+  // whose local save is in flight or landed after the refresh was requested.
+  const saves = useRef(
+    createPreferenceSaveTracker<'firstDayOfWeek' | 'notificationSettings'>()
+  ).current;
+  useEffect(
+    () =>
+      subscribeToServerPreferences((serverPrefs, { requestedAt }) => {
+        if (!saves.isBusy('firstDayOfWeek', requestedAt)) {
+          setFirstDayOfWeekState(serverPrefs.firstDayOfWeek);
+          saveFirstDayOfWeek(serverPrefs.firstDayOfWeek).catch(console.warn);
         }
-      }
-    },
-    [isAuthenticated, getAccessToken]
+        if (!saves.isBusy('notificationSettings', requestedAt)) {
+          setNotificationSettingsState(current =>
+            JSON.stringify(current) ===
+            JSON.stringify(serverPrefs.notificationSettings)
+              ? current
+              : serverPrefs.notificationSettings
+          );
+          saveNotificationSettings(serverPrefs.notificationSettings).catch(
+            console.warn
+          );
+        }
+      }),
+    [saves]
+  );
+
+  const handleSetFirstDayOfWeek = useCallback(
+    (day: WeekStartDay) =>
+      saves.track('firstDayOfWeek', async () => {
+        setFirstDayOfWeekState(day);
+        await saveFirstDayOfWeek(day);
+
+        // Signed out there is nothing to upload; signed in without a
+        // token the server copy was not updated.
+        if (!isAuthenticated) return true;
+        const token = getAccessToken();
+        if (!token) return false;
+        return updatePreferences(token, { firstDayOfWeek: day });
+      }),
+    [isAuthenticated, getAccessToken, saves]
   );
 
   const handleSetAutoRestTimer = useCallback(async (enabled: boolean) => {
@@ -245,18 +276,17 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const handleSetNotificationSettings = useCallback(
-    async (settings: NotificationSettings) => {
-      setNotificationSettingsState(settings);
-      await saveNotificationSettings(settings);
+    (settings: NotificationSettings) =>
+      saves.track('notificationSettings', async () => {
+        setNotificationSettingsState(settings);
+        await saveNotificationSettings(settings);
 
-      if (isAuthenticated) {
+        if (!isAuthenticated) return true;
         const token = getAccessToken();
-        if (token) {
-          await updatePreferences(token, { notificationSettings: settings });
-        }
-      }
-    },
-    [isAuthenticated, getAccessToken]
+        if (!token) return false;
+        return updatePreferences(token, { notificationSettings: settings });
+      }),
+    [isAuthenticated, getAccessToken, saves]
   );
 
   return (
