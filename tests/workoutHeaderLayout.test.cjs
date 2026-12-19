@@ -33,7 +33,7 @@ function renderSets(sets, reduceMotion) {
     '../shared/supersetUtils': { getSupersetLabel: () => 'Superset' },
     '../utils/timeFormat': { secondsToTimeString: () => '' },
     '../utils/activityControlLayout': {
-      shouldStackTimerModes: () => false,
+      shouldStackTimerControls: () => false,
     },
     '../shared/activity': { DEFAULT_TRACKING_FIELDS: { 'weight-training': [] } },
   };

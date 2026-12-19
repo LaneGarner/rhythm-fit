@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import React, { useRef, useState } from 'react';
 import DurationPickerModal from './DurationPickerModal';
+import { TimerModeMenu } from './TimerModeMenu';
 import {
   Keyboard,
   Switch,
@@ -11,7 +13,8 @@ import {
 } from 'react-native';
 import { useTimer } from '../context/TimerContext';
 import { useTheme } from '../theme/ThemeContext';
-import { shouldStackTimerModes } from '../utils/activityControlLayout';
+import { TIMER_MODE_LABELS, timerHeading } from '../shared/timerState';
+import { shouldStackTimerControls } from '../utils/activityControlLayout';
 
 interface CollapsibleTimerProps {
   activityId: string;
@@ -27,7 +30,7 @@ export default function CollapsibleTimer({
 }: CollapsibleTimerProps) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
-  const stackModes = shouldStackTimerModes(width, fontScale);
+  const stackControls = shouldStackTimerControls(width, fontScale);
   const {
     timer,
     setTimerMode,
@@ -37,141 +40,142 @@ export default function CollapsibleTimer({
   } = useTimer();
   const hasTimer = timer.activityId !== null;
   const [editingDuration, setEditingDuration] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const moreButtonRef = useRef<View>(null);
+  const editButtonRef = useRef<View>(null);
+  const heading = timerHeading(timer);
   const isEmom = timer.mode === 'emom';
   const duration = isEmom ? timer.emomIntervalSeconds : timer.targetSeconds;
-  const durationLabel = isEmom ? 'EMOM interval' : 'Countdown duration';
+  const durationLabel = isEmom ? 'EMOM interval' : 'Time set';
   const showDuration =
     isEmom ||
     (timer.mode === 'countDown' && !(hasTimer && timer.activityCountdown));
 
   return (
     <View className="px-4 pt-2 pb-1">
-      {/* Mode Toggle */}
+      {/* Heading names the active timer; the More menu holds the modes. */}
       <View
         style={{
-          flexDirection: stackModes ? 'column' : 'row',
-          justifyContent: 'center',
-          gap: stackModes ? 8 : 0,
-          width: '100%',
+          flexDirection: 'row',
+          alignItems: 'center',
+          minHeight: 44,
         }}
       >
-        <TouchableOpacity
-          onPress={() => setTimerMode('countUp')}
-          disabled={timer.isRunning}
-          className="px-4 py-2 rounded-l-lg"
+        {/* Balances the More button so the heading stays centered. */}
+        <View style={{ width: 44 }} />
+        <Text
+          accessibilityRole="header"
           style={{
-            minHeight: 44,
-            justifyContent: 'center',
-            ...(stackModes ? { width: '100%', borderRadius: 8 } : {}),
-            backgroundColor:
-              timer.mode === 'countUp'
-                ? colors.primary.main
-                : colors.backgroundTertiary,
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`Count up timer${timer.mode === 'countUp' ? ', selected' : ''}`}
-          accessibilityState={{
-            selected: timer.mode === 'countUp',
-            disabled: timer.isRunning,
+            flex: 1,
+            color: colors.textSecondary,
+            fontSize: 15,
+            fontWeight: '600',
+            textAlign: 'center',
           }}
         >
-          <Text
-            className="font-semibold"
-            style={{
-              color: timer.mode === 'countUp' ? '#fff' : colors.textSecondary,
-              textAlign: stackModes ? 'center' : undefined,
-            }}
-          >
-            Count Up
-          </Text>
-        </TouchableOpacity>
+          {heading}
+        </Text>
         <TouchableOpacity
-          onPress={() => setTimerMode('countDown')}
-          disabled={timer.isRunning}
-          className="px-4 py-2"
-          style={{
-            minHeight: 44,
-            justifyContent: 'center',
-            ...(stackModes ? { width: '100%', borderRadius: 8 } : {}),
-            backgroundColor:
-              timer.mode === 'countDown'
-                ? colors.primary.main
-                : colors.backgroundTertiary,
-          }}
+          ref={moreButtonRef}
+          onPress={() => setMenuOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel={`Count down timer${timer.mode === 'countDown' ? ', selected' : ''}`}
-          accessibilityState={{
-            selected: timer.mode === 'countDown',
-            disabled: timer.isRunning,
+          accessibilityLabel="Timer mode"
+          accessibilityValue={{ text: TIMER_MODE_LABELS[timer.mode] }}
+          accessibilityHint={
+            timer.isRunning
+              ? 'Shows the timer modes. Pause the timer to change it.'
+              : 'Shows the timer modes'
+          }
+          hitSlop={4}
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: colors.backgroundTertiary,
           }}
         >
-          <Text
-            className="font-semibold"
-            style={{
-              color: timer.mode === 'countDown' ? '#fff' : colors.textSecondary,
-              textAlign: stackModes ? 'center' : undefined,
-            }}
-          >
-            Count Down
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => setTimerMode('emom')}
-          disabled={timer.isRunning}
-          className="px-4 py-2 rounded-r-lg"
-          style={{
-            minHeight: 44,
-            justifyContent: 'center',
-            ...(stackModes ? { width: '100%', borderRadius: 8 } : {}),
-            backgroundColor:
-              timer.mode === 'emom'
-                ? colors.primary.main
-                : colors.backgroundTertiary,
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`EMOM interval timer${timer.mode === 'emom' ? ', selected' : ''}`}
-          accessibilityState={{
-            selected: timer.mode === 'emom',
-            disabled: timer.isRunning,
-          }}
-        >
-          <Text
-            className="font-semibold"
-            style={{
-              color: timer.mode === 'emom' ? '#fff' : colors.textSecondary,
-              textAlign: stackModes ? 'center' : undefined,
-            }}
-          >
-            EMOM
-          </Text>
+          <Ionicons
+            name="ellipsis-horizontal"
+            size={22}
+            color={colors.text}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+          />
         </TouchableOpacity>
       </View>
+      <TimerModeMenu
+        visible={menuOpen}
+        mode={timer.mode}
+        disabled={timer.isRunning}
+        onSelect={setTimerMode}
+        onClose={() => setMenuOpen(false)}
+        returnFocusRef={moreButtonRef}
+      />
 
       {showDuration && (
-        <View className="items-center mt-5 mb-1">
-          <TouchableOpacity
-            accessibilityRole="button"
+        <View
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 12,
+            marginTop: 4,
+            marginBottom: 4,
+          }}
+        >
+          <View
+            accessible
             accessibilityLabel={durationLabel}
             accessibilityValue={{
               text: `${Math.floor(duration / 60)} minutes, ${duration % 60} seconds`,
             }}
+            style={{ alignItems: 'center' }}
+          >
+            <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+              {durationLabel}
+            </Text>
+            <Text
+              style={{ color: colors.text, fontSize: 17, fontWeight: '600' }}
+            >
+              {Math.floor(duration / 60)} min{' '}
+              {String(duration % 60).padStart(2, '0')} sec
+            </Text>
+          </View>
+          <TouchableOpacity
+            ref={editButtonRef}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${durationLabel.toLowerCase()}`}
+            accessibilityHint={
+              timer.isRunning ? 'Pause the timer to edit.' : undefined
+            }
             accessibilityState={{ disabled: timer.isRunning }}
             disabled={timer.isRunning}
             onPress={() => setEditingDuration(true)}
-            className="px-4 py-2 border rounded-lg"
             style={{
               minHeight: 44,
+              minWidth: 64,
+              paddingHorizontal: 16,
+              borderRadius: 8,
+              borderWidth: 1.5,
               justifyContent: 'center',
               alignItems: 'center',
-              ...(stackModes ? { width: '100%' } : {}),
-              backgroundColor: colors.inputBackground,
-              borderColor: colors.inputBorder,
+              borderColor: timer.isRunning
+                ? colors.border
+                : colors.primary.main,
             }}
           >
-            <Text style={{ color: colors.text }}>
-              {Math.floor(duration / 60)} min{' '}
-              {String(duration % 60).padStart(2, '0')} sec
-              {isEmom ? ' interval' : ''}
+            <Text
+              style={{
+                fontWeight: '600',
+                color: timer.isRunning
+                  ? colors.textSecondary
+                  : colors.primary.main,
+              }}
+            >
+              Edit
             </Text>
           </TouchableOpacity>
           {editingDuration && (
@@ -179,6 +183,7 @@ export default function CollapsibleTimer({
               visible
               value={Math.min(duration, 99 * 60 + 59)}
               maxMinutes={99}
+              returnFocusRef={editButtonRef}
               onCancel={() => setEditingDuration(false)}
               onConfirm={seconds => {
                 if (!timer.isRunning) {
@@ -196,10 +201,10 @@ export default function CollapsibleTimer({
         <View className="mt-2 mb-1">
           <View
             style={{
-              flexDirection: stackModes ? 'column' : 'row',
+              flexDirection: stackControls ? 'column' : 'row',
               justifyContent: 'center',
               alignItems: 'center',
-              gap: stackModes ? 8 : 0,
+              gap: stackControls ? 8 : 0,
             }}
           >
             <TextInput
@@ -216,7 +221,7 @@ export default function CollapsibleTimer({
               className="w-16 px-3 py-2 border rounded-lg"
               style={{
                 minHeight: 44,
-                ...(stackModes ? { width: '100%' } : {}),
+                ...(stackControls ? { width: '100%' } : {}),
                 textAlign: 'center',
                 backgroundColor: colors.inputBackground,
                 borderColor: colors.inputBorder,
@@ -229,7 +234,7 @@ export default function CollapsibleTimer({
               accessibilityLabel="Total rounds"
             />
             <Text
-              className={stackModes ? 'text-base' : 'ml-2 text-base'}
+              className={stackControls ? 'text-base' : 'ml-2 text-base'}
               style={{ color: colors.textSecondary, textAlign: 'center' }}
             >
               rounds

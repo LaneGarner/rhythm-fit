@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import TimerDigits from './TimerDigits';
 import { useTimer } from '../context/TimerContext';
+import { timerHeading } from '../shared/timerState';
 import { useTheme } from '../theme/ThemeContext';
 import { shouldStackTimerActions } from '../utils/activityControlLayout';
 
@@ -79,6 +80,30 @@ export default function StickyCompactTimer({
           extrapolate: 'clamp',
         });
 
+  // The expanded timer shows this heading at its top. Once that scrolls
+  // away, the docked bar takes it over so the timer type stays visible.
+  const [headingHeight, setHeadingHeight] = useState(0);
+  const [docked, setDocked] = useState(false);
+  useEffect(() => {
+    if (threshold === null) return;
+    const id = scrollY.addListener(({ value }) => setDocked(value >= dockAt));
+    return () => scrollY.removeListener(id);
+  }, [scrollY, threshold, dockAt]);
+  const headingProgress =
+    threshold === null
+      ? 0
+      : scrollY.interpolate({
+          inputRange: [Math.max(0, dockAt - 40), dockAt],
+          outputRange: [0, 1],
+          extrapolate: 'clamp',
+        });
+  const headingSpace = Animated.multiply(headingProgress, headingHeight);
+  // Cancels the container gap while the heading has no height.
+  const headingGapOffset = Animated.add(
+    Animated.multiply(headingProgress, 4),
+    -4
+  );
+
   const handleStart = () => {
     if (hasTimer && timer.activityCountdown) {
       startCountdown(
@@ -121,17 +146,35 @@ export default function StickyCompactTimer({
         gap: 4,
       }}
     >
-      {hasTimer && (timer.activityCountdown || timer.isRest) && (
+      <Animated.View
+        accessibilityElementsHidden={!docked}
+        importantForAccessibility={docked ? 'auto' : 'no-hide-descendants'}
+        style={{
+          alignSelf: 'stretch',
+          height: headingSpace,
+          marginBottom: headingGapOffset,
+          opacity: headingProgress,
+          overflow: 'hidden',
+        }}
+      >
         <Text
+          accessibilityRole="header"
+          onLayout={({ nativeEvent: { layout } }) =>
+            setHeadingHeight(layout.height)
+          }
           style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
             color: colors.textSecondary,
             fontWeight: '600',
             textAlign: 'center',
           }}
         >
-          {timer.activityCountdown ? 'Activity timer' : 'Rest timer'}
+          {timerHeading(timer)}
         </Text>
-      )}
+      </Animated.View>
       <View
         style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}
       >

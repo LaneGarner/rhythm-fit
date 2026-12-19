@@ -12,10 +12,15 @@ export function shouldStackTimerActions(
   return buttonWidth * 2 + 8 > availableWidth(windowWidth);
 }
 
-export function shouldStackTimerModes(windowWidth: number, fontScale: number) {
-  // Approximate the three labels at the rendered 14 pt semibold size, plus
-  // the existing 16 pt horizontal padding on both sides of every segment.
-  const labelUnits = 'Count Up'.length + 'Count Down'.length + 'EMOM'.length;
-  const estimatedLabelWidth = labelUnits * 7.5 * fontScale;
+/**
+ * Whether a centered row of timer controls (EMOM rounds, timed-set actions)
+ * should stack full width. Budgets about 22 characters of 14 pt semibold
+ * text plus three 32 pt paddings, so these rows reflow at large text sizes.
+ */
+export function shouldStackTimerControls(
+  windowWidth: number,
+  fontScale: number
+) {
+  const estimatedLabelWidth = 22 * 7.5 * fontScale;
   return estimatedLabelWidth + 32 * 3 > availableWidth(windowWidth);
 }
