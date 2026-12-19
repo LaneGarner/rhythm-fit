@@ -19,6 +19,7 @@ export default function WorkoutExecutionLayout({
   onBack,
   onEdit,
   restToggle,
+  autoAdvanceToggle,
   onSkipRest,
   children,
   sessionBanner,
@@ -35,6 +36,10 @@ export default function WorkoutExecutionLayout({
   onBack: () => void;
   onEdit: () => void;
   restToggle?: { enabled: boolean; onToggle: (value: boolean) => void };
+  autoAdvanceToggle?: {
+    enabled: boolean;
+    onToggle: (value: boolean) => void;
+  };
   onSkipRest?: () => void;
   children: React.ReactNode;
   sessionBanner?: React.ReactNode;
@@ -168,6 +173,7 @@ export default function WorkoutExecutionLayout({
               key={timerId}
               activityId={timerId}
               restToggle={restToggle}
+              autoAdvanceToggle={autoAdvanceToggle}
             />
           </View>
           <View

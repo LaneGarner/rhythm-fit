@@ -105,6 +105,7 @@ const activityFields = new Set([
   'trackingFields',
   'recurring',
   'restTimerEnabled',
+  'autoAdvanceSets',
 ]);
 const setFields = new Set([
   'id',
@@ -166,6 +167,7 @@ export function createWorkoutExport(
         'tracking_fields',
         'recurring',
         'rest_timer_enabled',
+        'auto_advance_sets',
         'set_number',
         'set_id',
         'set_completed',
@@ -196,6 +198,7 @@ export function createWorkoutExport(
           a.trackingFields,
           a.recurring,
           a.restTimerEnabled,
+          a.autoAdvanceSets,
           set ? index + 1 : null,
           set?.id,
           set?.completed,

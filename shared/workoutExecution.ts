@@ -84,3 +84,70 @@ export function getExecutionOutcome(
     startRest: markedComplete && !allComplete,
   };
 }
+
+export type ExecutionUnit = ReturnType<typeof buildExecutionUnits>[number];
+export type ExecutionEntry = ExecutionUnit['entries'][number];
+
+/**
+ * The set or superset round to work on next, and its first unfinished entry
+ * in round order. Returns null when every set is complete.
+ */
+export function getNextUnit(
+  activities: Activity[],
+  grouped: boolean
+): { unit: ExecutionUnit; entry: ExecutionEntry } | null {
+  const unit = buildExecutionUnits(activities, grouped).find(
+    candidate => !candidate.completed
+  );
+  const entry = unit?.entries.find(candidate => !candidate.set.completed);
+  return unit && entry ? { unit, entry } : null;
+}
+
+interface SetCountdownSnapshot {
+  activityId: string | null;
+  activityCountdown?: { setId: string };
+  isRunning: boolean;
+  hasTimeRemaining: boolean;
+}
+
+/**
+ * The set whose countdown ran out between two timer snapshots. Only a running
+ * set countdown that reaches zero counts: a pause keeps time remaining, and a
+ * reset, stop, or skip clears the set countdown.
+ */
+export function getFinishedSetCountdown(
+  previous: SetCountdownSnapshot,
+  next: SetCountdownSnapshot,
+  activityId: string
+): string | null {
+  const setId = previous.activityCountdown?.setId;
+  if (
+    !setId ||
+    !previous.isRunning ||
+    previous.activityId !== activityId ||
+    next.activityId !== activityId ||
+    next.activityCountdown?.setId !== setId ||
+    next.isRunning ||
+    next.hasTimeRemaining
+  )
+    return null;
+  return setId;
+}
+
+/** "Set 2 complete." and "Next: Plank set 3" for the auto-complete status. */
+export function describeAutoAdvance(
+  completed: ExecutionEntry,
+  next: { unit: ExecutionUnit; entry: ExecutionEntry } | null,
+  grouped: boolean
+) {
+  const set = grouped
+    ? `${completed.activity.name} set ${completed.setIndex + 1}`
+    : `Set ${completed.setIndex + 1}`;
+  return {
+    set,
+    done: `${set} complete.`,
+    next: next
+      ? `Next: ${next.entry.activity.name} set ${next.entry.setIndex + 1}`
+      : null,
+  };
+}

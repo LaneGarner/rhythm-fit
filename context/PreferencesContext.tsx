@@ -18,6 +18,8 @@ import {
   saveFirstDayOfWeek,
   loadAutoRestTimer,
   saveAutoRestTimer,
+  loadAutoAdvanceSets,
+  saveAutoAdvanceSets,
   loadTimerVibration,
   saveTimerVibration,
   loadTimerSound,
@@ -51,6 +53,8 @@ interface PreferencesContextProps {
   setFirstDayOfWeek: (day: WeekStartDay) => void;
   autoRestTimer: boolean;
   setAutoRestTimer: (enabled: boolean) => void;
+  autoAdvanceSets: boolean;
+  setAutoAdvanceSets: (enabled: boolean) => void;
   timerVibration: boolean;
   setTimerVibration: (enabled: boolean) => void;
   autoRecordWatch: boolean;
@@ -73,6 +77,8 @@ export const PreferencesContext = createContext<PreferencesContextProps>({
   setFirstDayOfWeek: () => {},
   autoRestTimer: false,
   setAutoRestTimer: () => {},
+  autoAdvanceSets: false,
+  setAutoAdvanceSets: () => {},
   timerVibration: true,
   setTimerVibration: () => {},
   autoRecordWatch: false,
@@ -121,6 +127,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
     DEFAULT_PREFERENCES.firstDayOfWeek
   );
   const [autoRestTimer, setAutoRestTimerState] = useState(false);
+  const [autoAdvanceSets, setAutoAdvanceSetsState] = useState(false);
   const [timerVibration, setTimerVibrationState] = useState(true);
   const [autoRecordWatch, setAutoRecordWatchState] = useState(false);
   useEffect(() => {
@@ -174,6 +181,9 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const localAutoRest = await loadAutoRestTimer();
       setAutoRestTimerState(localAutoRest);
+
+      const localAutoAdvance = await loadAutoAdvanceSets();
+      setAutoAdvanceSetsState(localAutoAdvance);
 
       const localTimerVibration = await loadTimerVibration();
       setTimerVibrationState(localTimerVibration);
@@ -260,6 +270,11 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
     await saveAutoRestTimer(enabled);
   }, []);
 
+  const handleSetAutoAdvanceSets = useCallback(async (enabled: boolean) => {
+    setAutoAdvanceSetsState(enabled);
+    await saveAutoAdvanceSets(enabled);
+  }, []);
+
   const handleSetTimerVibration = useCallback(async (enabled: boolean) => {
     setTimerVibrationState(enabled);
     await saveTimerVibration(enabled);
@@ -298,6 +313,8 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
         setFirstDayOfWeek: handleSetFirstDayOfWeek,
         autoRestTimer,
         setAutoRestTimer: handleSetAutoRestTimer,
+        autoAdvanceSets,
+        setAutoAdvanceSets: handleSetAutoAdvanceSets,
         timerVibration,
         setTimerVibration: handleSetTimerVibration,
         autoRecordWatch,

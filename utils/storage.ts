@@ -151,6 +151,25 @@ export const loadAutoRestTimer = async (): Promise<boolean> => {
   }
 };
 
+// Auto-advance timed sets preference storage
+export const saveAutoAdvanceSets = async (enabled: boolean) => {
+  try {
+    await AsyncStorage.setItem('autoAdvanceSets', JSON.stringify(enabled));
+  } catch (error) {
+    console.error('Error saving auto-advance sets:', error);
+  }
+};
+
+export const loadAutoAdvanceSets = async (): Promise<boolean> => {
+  try {
+    const data = await AsyncStorage.getItem('autoAdvanceSets');
+    return data ? JSON.parse(data) : false;
+  } catch (error) {
+    console.error('Error loading auto-advance sets:', error);
+    return false;
+  }
+};
+
 // Timer vibration preference storage
 export const saveTimerVibration = async (enabled: boolean) => {
   try {

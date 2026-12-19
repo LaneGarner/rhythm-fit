@@ -16,19 +16,35 @@ import { useTheme } from '../theme/ThemeContext';
 import { TIMER_MODE_LABELS, timerHeading } from '../shared/timerState';
 import { shouldStackTimerControls } from '../utils/activityControlLayout';
 
+interface TimerToggle {
+  enabled: boolean;
+  onToggle: (value: boolean) => void;
+}
+
 interface CollapsibleTimerProps {
   activityId: string;
-  restToggle?: {
-    enabled: boolean;
-    onToggle: (value: boolean) => void;
-  };
+  restToggle?: TimerToggle;
+  autoAdvanceToggle?: TimerToggle;
 }
 
 export default function CollapsibleTimer({
   activityId,
   restToggle,
+  autoAdvanceToggle,
 }: CollapsibleTimerProps) {
   const { colors } = useTheme();
+  const toggleRows = [
+    restToggle && {
+      toggle: restToggle,
+      title: 'Auto rest countdown',
+      detail: 'Start automatically after completed sets',
+    },
+    autoAdvanceToggle && {
+      toggle: autoAdvanceToggle,
+      title: 'Complete timed sets automatically',
+      detail: 'Mark the set done when its timer finishes',
+    },
+  ].filter(row => !!row);
   const { width, fontScale } = useWindowDimensions();
   const stackControls = shouldStackTimerControls(width, fontScale);
   const {
@@ -264,33 +280,45 @@ export default function CollapsibleTimer({
         </Text>
       )}
 
-      {restToggle && (
+      {toggleRows.length > 0 && (
         <View
           className="mt-4 pt-4"
-          style={{ borderTopWidth: 1, borderTopColor: colors.border }}
+          style={{
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+            gap: 12,
+          }}
         >
-          <View className="flex-row items-center justify-between">
-            <View style={{ flex: 1, paddingRight: 12 }}>
-              <Text
-                className="text-base font-medium"
-                style={{ color: colors.text }}
-              >
-                Auto rest countdown
-              </Text>
-              <Text className="text-sm" style={{ color: colors.textSecondary }}>
-                Start automatically after completed sets
-              </Text>
+          {toggleRows.map(row => (
+            <View
+              key={row.title}
+              className="flex-row items-center justify-between"
+            >
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text
+                  className="text-base font-medium"
+                  style={{ color: colors.text }}
+                >
+                  {row.title}
+                </Text>
+                <Text
+                  className="text-sm"
+                  style={{ color: colors.textSecondary }}
+                >
+                  {row.detail}
+                </Text>
+              </View>
+              <Switch
+                value={row.toggle.enabled}
+                onValueChange={row.toggle.onToggle}
+                trackColor={{
+                  false: colors.border,
+                  true: colors.primary.main,
+                }}
+                accessibilityLabel={row.title}
+              />
             </View>
-            <Switch
-              value={restToggle.enabled}
-              onValueChange={restToggle.onToggle}
-              trackColor={{
-                false: colors.border,
-                true: colors.primary.main,
-              }}
-              accessibilityLabel="Auto rest countdown"
-            />
-          </View>
+          ))}
         </View>
       )}
     </View>
