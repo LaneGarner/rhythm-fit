@@ -119,6 +119,8 @@ export default function RecurringActivityModal({
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"
+      // iOS swipe-down and Android back discard, like Cancel.
+      onRequestClose={onClose}
     >
       <View style={{ flex: 1, backgroundColor: colors.modalBackground }}>
         {/* Header */}

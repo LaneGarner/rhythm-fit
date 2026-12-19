@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Keyboard,
   Pressable,
@@ -64,6 +64,10 @@ export default function SetCard({
     'reps' | 'weight' | null
   >(null);
   const [distanceText, setDistanceText] = useState<Record<string, string>>({});
+  // Picker triggers, so focus can return to them when a picker closes.
+  const timeTriggerRef = useRef<View>(null);
+  const repsTriggerRef = useRef<View>(null);
+  const weightTriggerRef = useRef<View>(null);
 
   const numericWheelConfig =
     numericWheelField === 'reps'
@@ -216,7 +220,10 @@ export default function SetCard({
                 </View>
               ) : field === 'time' ? (
                 <TouchableOpacity
+                  ref={timeTriggerRef}
                   onPress={() => setShowDurationPicker(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit time for set ${index + 1}`}
                   className={`px-3 py-2 border rounded-lg ${
                     isDark
                       ? 'bg-zinc-700 border-zinc-600'
@@ -255,6 +262,7 @@ export default function SetCard({
                 />
               ) : field === 'reps' || field === 'weight' ? (
                 <TouchableOpacity
+                  ref={field === 'reps' ? repsTriggerRef : weightTriggerRef}
                   onPress={() => setNumericWheelField(field)}
                   className={`px-3 py-2 border rounded-lg ${
                     isDark
@@ -365,6 +373,7 @@ export default function SetCard({
           setShowDurationPicker(false);
         }}
         onCancel={() => setShowDurationPicker(false)}
+        returnFocusRef={timeTriggerRef}
       />
 
       {numericWheelConfig && (
@@ -389,6 +398,9 @@ export default function SetCard({
             setNumericWheelField(null);
           }}
           onCancel={() => setNumericWheelField(null)}
+          returnFocusRef={
+            numericWheelField === 'reps' ? repsTriggerRef : weightTriggerRef
+          }
         />
       )}
     </Pressable>

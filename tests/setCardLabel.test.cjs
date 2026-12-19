@@ -17,6 +17,7 @@ function renderSetCard(index, title) {
       __esModule: true,
       default: react,
       useState: initial => [initial, () => {}],
+      useRef: current => ({ current }),
     },
     'react-native': {
       Keyboard: { dismiss() {} },

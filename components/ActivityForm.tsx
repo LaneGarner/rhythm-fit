@@ -15,7 +15,6 @@ import React, {
 import {
   Alert,
   Keyboard,
-  Modal,
   Platform,
   ScrollView,
   Text,
@@ -40,6 +39,7 @@ import ActivityNameInput from './ActivityNameInput';
 import DurationPickerModal from './DurationPickerModal';
 import NumericWheelModal from './NumericWheelModal';
 import PlateCalculatorModal from './PlateCalculatorModal';
+import PickerSheet from './PickerSheet';
 import PlateIcon from './PlateIcon';
 import { ProgressionSection } from './ProgressionSection';
 import RecurringActivityModal from './RecurringActivityModal';
@@ -145,6 +145,13 @@ function ActivityForm(
   const notesInputRef = useRef<TextInput>(null);
   const scrollViewRef = useRef<ScrollView>(null);
   const setInputRefs = useRef<{ [key: string]: TextInput | null }>({});
+  // Picker triggers, so focus can return to them when a picker closes.
+  const dateTriggerRef = useRef<View>(null);
+  const pickerTriggerRefs = useRef<{ [key: string]: View | null }>({});
+  const pickerReturnFocusRef = useRef<View | null>(null);
+  const openPickerFrom = (key: string) => {
+    pickerReturnFocusRef.current = pickerTriggerRefs.current[key] ?? null;
+  };
 
   // Keyboard listeners
   useEffect(() => {
@@ -217,7 +224,7 @@ function ActivityForm(
     }
   };
 
-  const handleDatePickerDone = () => {
+  const handleDatePickerSave = () => {
     setSelectedDate(tempSelectedDate);
     setShowDatePicker(false);
   };
@@ -539,10 +546,14 @@ function ActivityForm(
                 Date
               </Text>
               <TouchableOpacity
+                ref={dateTriggerRef}
                 onPress={() => {
                   setTempSelectedDate(selectedDate);
                   setShowDatePicker(true);
                 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Date, ${dayjs(selectedDate).format('dddd, MMMM D, YYYY')}`}
+                accessibilityHint="Opens the date picker"
                 className="px-4 py-3 border rounded-lg flex-row justify-between items-center"
                 style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder }}
               >
@@ -770,7 +781,16 @@ function ActivityForm(
                         </View>
                         {field === 'time' ? (
                           <TouchableOpacity
-                            onPress={() => setDurationPickerSetId(set.id)}
+                            ref={node => {
+                              pickerTriggerRefs.current[`${set.id}-time`] =
+                                node;
+                            }}
+                            onPress={() => {
+                              openPickerFrom(`${set.id}-time`);
+                              setDurationPickerSetId(set.id);
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Edit time for set ${index + 1}`}
                             className="px-3 py-2 border rounded-lg"
                             style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, minHeight: 42 }}
                           >
@@ -806,9 +826,14 @@ function ActivityForm(
                           />
                         ) : field === 'reps' || field === 'weight' ? (
                           <TouchableOpacity
-                            onPress={() =>
-                              setWheelTarget({ setId: set.id, field })
-                            }
+                            ref={node => {
+                              pickerTriggerRefs.current[`${set.id}-${field}`] =
+                                node;
+                            }}
+                            onPress={() => {
+                              openPickerFrom(`${set.id}-${field}`);
+                              setWheelTarget({ setId: set.id, field });
+                            }}
                             className="px-3 py-2 border rounded-lg"
                             style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, minHeight: 42, justifyContent: 'center' }}
                             accessibilityRole="button"
@@ -1198,104 +1223,66 @@ function ActivityForm(
         </View>
       </ScrollView>
 
-      {/* Sticky Save Button */}
-      {/* Date Picker Modal */}
-      <Modal
+      {/* Date Picker Sheet */}
+      <PickerSheet
         visible={showDatePicker}
-        animationType="slide"
-        presentationStyle="overFullScreen"
-        transparent={true}
+        title="Select Date"
+        onSave={handleDatePickerSave}
+        onCancel={handleDatePickerCancel}
+        returnFocusRef={dateTriggerRef}
       >
-        <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-          {/* Backdrop */}
-          <TouchableOpacity
-            style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }}
-            activeOpacity={1}
-            onPress={handleDatePickerCancel}
-          />
-          {/* Bottom Sheet Content */}
-          <View
-            className={`rounded-t-3xl ${isDark ? 'bg-zinc-900' : 'bg-white'}`}
-            style={{ paddingBottom: 32, paddingTop: 8, paddingHorizontal: 0 }}
+        {/* Selected Date Display + Today Button */}
+        <View
+          className={`flex-row items-center justify-between p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
+        >
+          <Text
+            className={`text-lg font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}
           >
-            {/* Header */}
-            <View
-              className={`p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
-            >
-              <View className="flex-row justify-between items-center">
-                <TouchableOpacity onPress={handleDatePickerCancel}>
-                  <Text
-                    className="text-lg" style={{ color: colors.primary.foreground }}
-                  >
-                    Cancel
-                  </Text>
-                </TouchableOpacity>
-                <Text
-                  className={`text-xl font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}
-                >
-                  Select Date
-                </Text>
-                <TouchableOpacity onPress={handleDatePickerDone}>
-                  <Text
-                    className="text-lg font-semibold" style={{ color: colors.primary.foreground }}
-                  >
-                    Done
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-            {/* Selected Date Display + Today Button */}
-            <View
-              className={`flex-row items-center justify-between p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
-            >
-              <Text
-                className={`text-lg font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}
-              >
-                {dayjs(tempSelectedDate).format('dddd, MMMM D, YYYY')}
-              </Text>
-              <TouchableOpacity
-                onPress={() => setTempSelectedDate(new Date())}
-                style={{
-                  marginLeft: 12,
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                  borderRadius: 8,
-                  backgroundColor: colors.primary.background,
-                }}
-              >
-                <Text
-                  style={{
-                    color: colors.primary.foreground,
-                    fontWeight: '600',
-                    fontSize: 16,
-                  }}
-                >
-                  Today
-                </Text>
-              </TouchableOpacity>
-            </View>
-            {/* Date Picker */}
-            <View
+            {dayjs(tempSelectedDate).format('dddd, MMMM D, YYYY')}
+          </Text>
+          <TouchableOpacity
+            onPress={() => setTempSelectedDate(new Date())}
+            accessibilityRole="button"
+            accessibilityLabel="Select today"
+            style={{
+              marginLeft: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 8,
+              backgroundColor: colors.primary.background,
+            }}
+          >
+            <Text
               style={{
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingVertical: 8,
+                color: colors.primary.foreground,
+                fontWeight: '600',
+                fontSize: 16,
               }}
             >
-              <DateTimePicker
-                value={tempSelectedDate}
-                mode="date"
-                display="spinner"
-                onChange={handleDateChange}
-                maximumDate={new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)}
-                minimumDate={new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)}
-                style={{ height: 200, width: '100%' }}
-                themeVariant={isDark ? 'dark' : 'light'}
-              />
-            </View>
-          </View>
+              Today
+            </Text>
+          </TouchableOpacity>
         </View>
-      </Modal>
+        {/* Date Picker */}
+        <View
+          style={{
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingVertical: 8,
+          }}
+        >
+          <DateTimePicker
+            value={tempSelectedDate}
+            mode="date"
+            display="spinner"
+            onChange={handleDateChange}
+            maximumDate={new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)}
+            minimumDate={new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)}
+            style={{ height: 200, width: '100%' }}
+            themeVariant={isDark ? 'dark' : 'light'}
+          />
+        </View>
+      </PickerSheet>
 
       {/* Recurring Modal */}
       <RecurringActivityModal
@@ -1321,6 +1308,7 @@ function ActivityForm(
           setDurationPickerSetId(null);
         }}
         onCancel={() => setDurationPickerSetId(null)}
+        returnFocusRef={pickerReturnFocusRef}
       />
 
       {/* Reps/Weight Wheel Modal */}
@@ -1343,6 +1331,7 @@ function ActivityForm(
           setWheelTarget(null);
         }}
         onCancel={() => setWheelTarget(null)}
+        returnFocusRef={pickerReturnFocusRef}
       />
 
       {/* Plate Calculator Modal */}
