@@ -223,7 +223,20 @@ export default function SettingsScreen({ navigation }: any) {
     await clearUserData();
     dispatch(clearAllActivities());
     pendingSignOutRef.current = true;
-    await signOut();
+    let failed: boolean;
+    try {
+      failed = (await signOut()).error !== null;
+    } catch {
+      failed = true;
+    }
+    if (failed) {
+      // Still signed in. Local data was cleared; sync restarts and refills it.
+      pendingSignOutRef.current = false;
+      Alert.alert(
+        'Couldn’t sign out',
+        'Check your connection and try again. Your workouts will reload.'
+      );
+    }
   };
 
   const handleLogout = () => {

@@ -3,9 +3,13 @@ import {
   addManyToPendingSync,
   addToPendingSync,
   clearSyncData,
+  filterRemoteActivities,
   flushPendingSync,
+  getSyncGeneration,
+  onPendingPushSettled,
   pushActivityChange,
   syncActivities,
+  waitForActiveHistorySync,
 } from '../../services/syncService';
 import { Activity } from '../../shared/activity';
 import {
@@ -501,5 +505,108 @@ describe('clearSyncData (sign-out)', () => {
     await clearSyncData();
     release();
     await expect(flush).resolves.toBe(false);
+  });
+});
+
+describe('realtime helpers', () => {
+  const remote = (activity: Activity, updated_at: string) => ({
+    ...activity,
+    updated_at,
+  });
+
+  it('filterRemoteActivities drops rows whose activity has a queued upload', async () => {
+    await addToPendingSync(at(benchPress(), MID));
+    const rows = [remote(benchPress(), NEW), remote(legDay(), NEW)];
+    const { apply, pendingIds } = await filterRemoteActivities(rows);
+    expect(ids(apply)).toEqual(['legs']);
+    expect(pendingIds).toEqual(['bench']);
+  });
+
+  // The sync middleware starts the enqueue during dispatch and does not wait
+  // for the storage write. A check that starts afterwards must still see it.
+  it('filterRemoteActivities sees an enqueue that started before it', async () => {
+    const enqueue = addManyToPendingSync([at(benchPress(), MID)]);
+    expect(await filterRemoteActivities([remote(benchPress(), NEW)])).toEqual({
+      apply: [],
+      pendingIds: ['bench'],
+    });
+    await enqueue;
+  });
+
+  it('filterRemoteActivities drops rows not newer than a local deletion', async () => {
+    await addManyToPendingSync([{ ...at(benchPress(), MID), deleted_at: MID }]);
+    // The tombstone uploaded and left the queue.
+    await AsyncStorage.setItem('rhythm_pending_sync', '[]');
+    expect(
+      await filterRemoteActivities([
+        remote(benchPress(), OLD),
+        remote(benchPress(), MID),
+      ])
+    ).toEqual({ apply: [], pendingIds: [] });
+    expect(
+      ids((await filterRemoteActivities([remote(benchPress(), NEW)])).apply)
+    ).toEqual(['bench']);
+  });
+
+  it('a later live upload of the same id lifts its deletion', async () => {
+    await addManyToPendingSync([{ ...at(benchPress(), OLD), deleted_at: OLD }]);
+    await addManyToPendingSync([at(benchPress(), MID)]);
+    await AsyncStorage.setItem('rhythm_pending_sync', '[]');
+    expect(
+      ids((await filterRemoteActivities([remote(benchPress(), MID)])).apply)
+    ).toEqual(['bench']);
+  });
+
+  it('clearSyncData forgets deletions and moves to a new generation', async () => {
+    await addManyToPendingSync([{ ...at(benchPress(), MID), deleted_at: MID }]);
+    const generation = getSyncGeneration();
+    await clearSyncData();
+    expect(getSyncGeneration()).not.toBe(generation);
+    expect(
+      ids((await filterRemoteActivities([remote(benchPress(), OLD)])).apply)
+    ).toEqual(['bench']);
+  });
+
+  it('waitForActiveHistorySync resolves at once when no sync is running', async () => {
+    await expect(waitForActiveHistorySync()).resolves.toBeUndefined();
+  });
+
+  it('waitForActiveHistorySync waits for the running sync, even a failed one', async () => {
+    let release: () => void = () => {};
+    installFetch(req =>
+      req.method === 'GET'
+        ? new Promise(resolve => {
+            release = () => resolve({ status: 500 });
+          })
+        : uploadsOk(req)
+    );
+    const { run } = await sync([]);
+    const settled = jest.fn();
+    const waiting = waitForActiveHistorySync().then(settled);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+
+    release();
+    await expect(run).rejects.toThrow('Workout download failed (500)');
+    await waiting;
+    expect(settled).toHaveBeenCalled();
+  });
+});
+
+describe('onPendingPushSettled', () => {
+  it('notifies after each upload of the queue, failed or not', async () => {
+    const listener = jest.fn();
+    const stop = onPendingPushSettled(listener);
+    await addToPendingSync(at(benchPress(), NEW));
+    installFetch(() => ({ status: 500 }));
+    await flushPendingSync(TOKEN);
+    expect(listener).toHaveBeenCalledTimes(1);
+    installFetch(uploadsOk);
+    await flushPendingSync(TOKEN);
+    expect(listener).toHaveBeenCalledTimes(2);
+    stop();
+    await addToPendingSync(at(legDay(), NEW));
+    await flushPendingSync(TOKEN);
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 });

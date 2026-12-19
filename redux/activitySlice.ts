@@ -1,5 +1,6 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { Activity } from '../shared/activity';
+import { RemoteActivity } from '../utils/activityRow';
 import { loadActivities } from '../utils/storage';
 import {
   generateSupersetId,
@@ -50,6 +51,64 @@ function repairSuperset(data: Activity[], supersetId: string, now: string) {
     const idx = data.findIndex(a => a.id === act.id);
     data[idx] = { ...data[idx], supersetPosition: index + 1, updated_at: now };
   });
+}
+
+// Treats null and undefined as equal, and compares arrays and objects by
+// content, so a server row (nulls) matches the local shape (absent keys).
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b || (a == null && b == null)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) {
+    return false;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...keys].every(key => sameValue(left[key], right[key]));
+}
+
+/**
+ * Applies a row another client wrote to the server (from Supabase Realtime).
+ * The row wins only when its updated_at is strictly newer than the local
+ * copy's and its content differs (this device's own upload comes back with
+ * the middleware's slightly later timestamp). A replaced copy keeps the
+ * remote updated_at. Anything else leaves the state untouched, so the state
+ * keeps its reference. Never synced back, and never repairs supersets: the
+ * other client's edits to the remaining members arrive as their own rows.
+ */
+function applyRemoteRow(data: Activity[], row: RemoteActivity) {
+  const { deleted_at: deletedAt, ...remote } = row;
+  const remoteTime = Date.parse(remote.updated_at);
+  if (!Number.isFinite(remoteTime)) return;
+
+  const index = data.findIndex(a => a.id === remote.id);
+  if (index === -1) {
+    if (!deletedAt) data.push(remote);
+    return;
+  }
+  // Same rule as syncService's merge: a local copy without updated_at is
+  // older than any server version.
+  const local = data[index];
+  const localTime = local.updated_at ? Date.parse(local.updated_at) : 0;
+  if (!(remoteTime > localTime)) return;
+
+  if (deletedAt) {
+    data.splice(index, 1);
+    return;
+  }
+  // The row carries every field the server stores (activityFromRow). Fields
+  // it lacks are local-only (restTimerEnabled, workoutLocation): they do not
+  // count as a change and the local values are kept.
+  const localFields = local as unknown as Record<string, unknown>;
+  const changed = Object.entries(remote).some(
+    ([key, value]) =>
+      key !== 'updated_at' && !sameValue(value, localFields[key])
+  );
+  if (!changed) return;
+  const localOnly = Object.fromEntries(
+    Object.entries(localFields).filter(([key]) => !(key in remote))
+  );
+  data[index] = { ...localOnly, ...remote };
 }
 
 const activitySlice = createSlice({
@@ -119,6 +178,14 @@ const activitySlice = createSlice({
           state.data[index] = { ...updated, updated_at: now };
         }
       }
+    },
+    /** Applies one remote row; see applyRemoteRow. */
+    applyRemoteActivity(state, action: PayloadAction<RemoteActivity>) {
+      applyRemoteRow(state.data, action.payload);
+    },
+    /** Applies a burst of remote rows in order, as one state update. */
+    applyRemoteActivities(state, action: PayloadAction<RemoteActivity[]>) {
+      for (const row of action.payload) applyRemoteRow(state.data, row);
     },
     deleteActivity(state, action: PayloadAction<string>) {
       const activityToDelete = state.data.find(a => a.id === action.payload);
@@ -317,6 +384,8 @@ export const {
   updateActivity,
   batchUpdateActivities,
   applyCoachCalendarPatch,
+  applyRemoteActivity,
+  applyRemoteActivities,
   deleteActivity,
   setActivities,
   deleteActivitiesForDate,

@@ -207,7 +207,13 @@ test('the increment persists and hydrates on the next app launch', async () => {
         '../utils/weightIncrement': utility,
         './AuthContext': { useAuth: () => ({ user: null, isLoading: true }) },
         '../config/api': { isBackendConfigured: () => false },
-        '../services/preferencesService': {},
+        '../services/preferencesService': {
+          subscribeToServerPreferences: () => () => {},
+          createPreferenceSaveTracker: () => ({
+            track: (_field, save) => save(),
+            isBusy: () => false,
+          }),
+        },
       }
     );
     const render = () =>

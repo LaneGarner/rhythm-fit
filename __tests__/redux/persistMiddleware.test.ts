@@ -9,6 +9,7 @@ import {
   makeActivity,
   morningRun,
   SEED_DATE,
+  SEED_TIMESTAMP,
   SUPERSET_ID,
   supersetPair,
 } from '../fixtures/activities';
@@ -114,6 +115,58 @@ it.each<[string, (s: typeof slice) => { type: string }]>([
   const before = store.getState().activities.data;
   store.dispatch(makeAction(slice));
   expect(store.getState().activities.data).not.toBe(before);
+  jest.advanceTimersByTime(150);
+  await settle();
+  expect(saved()).toEqual([store.getState().activities.data]);
+});
+
+it('persists a newer remote row', async () => {
+  const { slice, store, saved } = await load([benchPress()]);
+  store.dispatch(
+    slice.applyRemoteActivity({
+      ...benchPress(),
+      completed: true,
+      updated_at: '2026-03-04T00:00:00.000Z',
+    })
+  );
+  jest.advanceTimersByTime(150);
+  await settle();
+  expect(saved()).toEqual([store.getState().activities.data]);
+  expect(saved()[0][0]).toMatchObject({ id: 'bench', completed: true });
+});
+
+// This device's own uploads come back as echoes with an equal updated_at.
+it('does not write for a remote row that changes nothing', async () => {
+  const { slice, store, setItem } = await load([benchPress()]);
+  store.dispatch(
+    slice.applyRemoteActivity({
+      ...benchPress(),
+      name: 'Echo',
+      updated_at: SEED_TIMESTAMP,
+    })
+  );
+  expect(jest.getTimerCount()).toBe(0);
+  jest.advanceTimersByTime(1000);
+  await settle();
+  expect(setItem).not.toHaveBeenCalled();
+});
+
+it('persists a batch of remote rows, but not one that changes nothing', async () => {
+  const { slice, store, saved, setItem } = await load([benchPress()]);
+  store.dispatch(
+    slice.applyRemoteActivities([
+      { ...benchPress(), name: 'Echo', updated_at: SEED_TIMESTAMP },
+    ])
+  );
+  jest.advanceTimersByTime(1000);
+  await settle();
+  expect(setItem).not.toHaveBeenCalled();
+
+  store.dispatch(
+    slice.applyRemoteActivities([
+      { ...legDay(), updated_at: '2026-03-04T00:00:00.000Z' },
+    ])
+  );
   jest.advanceTimersByTime(150);
   await settle();
   expect(saved()).toEqual([store.getState().activities.data]);
