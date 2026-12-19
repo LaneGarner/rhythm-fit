@@ -49,6 +49,7 @@ export interface Activity {
   supersetId?: string; // Shared ID between grouped activities in a superset
   supersetPosition?: number; // 1, 2, 3... for ordering within the superset
   restTimerEnabled?: boolean; // Inherits the global default when absent
+  autoAdvanceSets?: boolean; // Local-only; inherits the global default when absent
 }
 
 export interface SetData {

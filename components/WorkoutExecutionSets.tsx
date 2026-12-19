@@ -22,7 +22,7 @@ import SetCompletionButton from './SetCompletionButton';
 import WorkoutSetSummary from './WorkoutSetSummary';
 import { CompletedDivider } from './CompletedDivider';
 import { DEFAULT_TRACKING_FIELDS } from '../shared/activity';
-import { shouldStackTimerModes } from '../utils/activityControlLayout';
+import { shouldStackTimerControls } from '../utils/activityControlLayout';
 
 export default function WorkoutExecutionSets({
   activities,
@@ -41,7 +41,7 @@ export default function WorkoutExecutionSets({
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
-  const expandTimedSetActions = shouldStackTimerModes(width, fontScale);
+  const expandTimedSetActions = shouldStackTimerControls(width, fontScale);
   const reduceMotion = useReducedMotion();
   const units = buildExecutionUnits(activities, grouped);
   const groupLabel = getSupersetLabel(activities.length);

@@ -1,9 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NavigationContainer } from '@react-navigation/native';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import * as Haptics from 'expo-haptics';
 import React from 'react';
+import { AccessibilityInfo, AppState, AppStateStatus } from 'react-native';
 import { AuthProvider } from '../../context/AuthContext';
-import { TimerProvider } from '../../context/TimerContext';
+import { TimerProvider, useTimerActions } from '../../context/TimerContext';
 import { WorkoutSessionProvider } from '../../context/WorkoutSessionContext';
 import {
   loadActivitiesFromStorage,
@@ -12,7 +14,14 @@ import {
 import { store } from '../../redux/store';
 import WorkoutExecutionScreen from '../../screens/WorkoutExecutionScreen';
 import { Activity } from '../../shared/activity';
-import { benchPress, SUPERSET_ID, supersetPair } from '../fixtures/activities';
+import {
+  benchPress,
+  makeActivity,
+  makeSet,
+  SUPERSET_ID,
+  supersetPair,
+} from '../fixtures/activities';
+import { PreferencesOverride, QUIET_TIMER } from '../test-utils/preferences';
 import { renderWithStore } from '../test-utils/render';
 import { TestStore } from '../test-utils/store';
 
@@ -32,22 +41,32 @@ function makeNavigation() {
   };
 }
 
+let timerActions: ReturnType<typeof useTimerActions>;
+function TimerProbe() {
+  timerActions = useTimerActions();
+  return null;
+}
+
 async function renderScreen(
   params: { activityId?: string; supersetId?: string },
-  navigation = makeNavigation()
+  navigation = makeNavigation(),
+  preferences: Partial<React.ComponentProps<typeof PreferencesOverride>> = {}
 ) {
   const view = renderWithStore(
     <NavigationContainer>
-      <AuthProvider>
-        <TimerProvider>
-          <WorkoutSessionProvider>
-            <WorkoutExecutionScreen
-              navigation={navigation}
-              route={{ params }}
-            />
-          </WorkoutSessionProvider>
-        </TimerProvider>
-      </AuthProvider>
+      <PreferencesOverride {...QUIET_TIMER} {...preferences}>
+        <AuthProvider>
+          <TimerProvider>
+            <TimerProbe />
+            <WorkoutSessionProvider>
+              <WorkoutExecutionScreen
+                navigation={navigation}
+                route={{ params }}
+              />
+            </WorkoutSessionProvider>
+          </TimerProvider>
+        </AuthProvider>
+      </PreferencesOverride>
     </NavigationContainer>,
     testStore
   );
@@ -293,5 +312,224 @@ describe('empty, loading, and error states', () => {
     // Wait for the loaded workout; expectProgress asserts the summary itself.
     await screen.findByLabelText('Set 1 of 3');
     expectProgress('Set 1 of 3', 0, 3);
+  });
+});
+
+describe('auto-completing a timed set (#67)', () => {
+  const plank = (overrides: Partial<Activity> = {}): Activity =>
+    makeActivity('plank', {
+      name: 'Plank',
+      trackingFields: ['time'],
+      sets: ['plank-1', 'plank-2', 'plank-3'].map(id =>
+        makeSet(id, { reps: undefined, weight: undefined, time: 30 })
+      ),
+      ...overrides,
+    });
+  const timedSuperset = () =>
+    supersetPair().map(item => ({
+      ...item,
+      trackingFields: ['time' as const],
+      sets: item.sets?.map(set => ({
+        ...set,
+        reps: undefined,
+        weight: undefined,
+        time: 30,
+      })),
+    }));
+  let appState: AppStateStatus;
+  let appStateListeners: ((state: AppStateStatus) => void)[];
+  const ON = { autoAdvanceSets: true };
+  const originalAppState = Object.getOwnPropertyDescriptor(
+    AppState,
+    'currentState'
+  );
+
+  beforeEach(() => {
+    jest.useFakeTimers({ advanceTimers: true });
+    appState = 'active';
+    appStateListeners = [];
+    Object.defineProperty(AppState, 'currentState', {
+      configurable: true,
+      get: () => appState,
+    });
+    jest
+      .spyOn(AppState, 'addEventListener')
+      .mockImplementation((_type, listener) => {
+        appStateListeners.push(listener);
+        return {
+          remove: () => {
+            appStateListeners = appStateListeners.filter(l => l !== listener);
+          },
+        };
+      });
+    jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockClear();
+    jest.mocked(Haptics.impactAsync).mockClear();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    if (originalAppState)
+      Object.defineProperty(AppState, 'currentState', originalAppState);
+  });
+
+  const elapse = (ms: number) =>
+    act(() => {
+      jest.advanceTimersByTime(ms);
+    });
+  // Each open timed set has a start button; the first is the current set.
+  const startTimer = async (name: string) =>
+    fireEvent.press(
+      (
+        await screen.findAllByRole('button', {
+          name: `Start ${name} timer, 0:30`,
+        })
+      )[0]
+    );
+  const setAppState = (next: AppStateStatus) =>
+    act(() => {
+      appState = next;
+      appStateListeners.forEach(listener => listener(next));
+    });
+  const sets = (id: string) =>
+    activity(id).sets?.map(set => set.completed) ?? [];
+
+  it('completes that set and shows the next one when the timer finishes', async () => {
+    testStore.dispatch(setActivities([plank()]));
+    await renderScreen({ activityId: 'plank' }, undefined, ON);
+
+    await startTimer('Plank');
+    elapse(31000);
+
+    expect(sets('plank')).toEqual([true, false, false]);
+    expectProgress('Set 2 of 3', 1, 3);
+    expect(screen.getByText('Set 1 complete.')).toBeOnTheScreen();
+    expect(screen.getByText(/Next: Plank set 2/)).toBeOnTheScreen();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
+      'Set 1 complete. Next: Plank set 2'
+    );
+    expect(Haptics.impactAsync).toHaveBeenCalledWith(
+      Haptics.ImpactFeedbackStyle.Light
+    );
+    // The undo window closes on its own.
+    elapse(5000);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('uses the per-activity override over the global setting', async () => {
+    testStore.dispatch(setActivities([plank({ autoAdvanceSets: true })]));
+    await renderScreen({ activityId: 'plank' });
+
+    fireEvent.press(screen.getByRole('button', { name: 'Timer options' }));
+    expect(
+      screen.getByRole('switch', { name: 'Complete timed sets automatically' })
+    ).toHaveProp('value', true);
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    await startTimer('Plank');
+    elapse(31000);
+    expect(sets('plank')).toEqual([true, false, false]);
+  });
+
+  it('changes nothing when the setting is off', async () => {
+    testStore.dispatch(setActivities([plank()]));
+    await renderScreen({ activityId: 'plank' });
+
+    await startTimer('Plank');
+    elapse(31000);
+
+    expect(sets('plank')).toEqual([false, false, false]);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(AccessibilityInfo.announceForAccessibility).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['paused', () => timerActions.pauseTimer()],
+    ['reset', () => timerActions.resetTimer()],
+    ['stopped', () => timerActions.stopTimer()],
+  ])('does not complete the set when the timer is %s', async (_, interrupt) => {
+    testStore.dispatch(setActivities([plank()]));
+    await renderScreen({ activityId: 'plank' }, undefined, ON);
+
+    await startTimer('Plank');
+    elapse(10000);
+    act(interrupt);
+    elapse(60000);
+
+    expect(sets('plank')).toEqual([false, false, false]);
+  });
+
+  it('advances superset round entries in order', async () => {
+    testStore.dispatch(setActivities(timedSuperset()));
+    await renderScreen({ supersetId: SUPERSET_ID }, undefined, ON);
+
+    await startTimer('Band Row');
+    elapse(31000);
+    expect(sets('row')).toEqual([true, false, false]);
+    expect(screen.getByText(/Next: Curl set 1/)).toBeOnTheScreen();
+
+    await startTimer('Curl');
+    elapse(31000);
+    expect(sets('curl')).toEqual([true, false]);
+    expect(screen.getByText(/Next: Band Row set 2/)).toBeOnTheScreen();
+    expectProgress('Set 2 of 3', 1, 3);
+  });
+
+  it('applies the activity-advance rules after the last set', async () => {
+    const almost = plank();
+    almost.sets = almost.sets?.map((set, i) => ({ ...set, completed: i < 2 }));
+    testStore.dispatch(setActivities([almost]));
+    const { navigation } = await renderScreen(
+      { activityId: 'plank' },
+      undefined,
+      ON
+    );
+
+    await startTimer('Plank');
+    elapse(31000);
+
+    expect(activity('plank').completed).toBe(true);
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('starts the rest timer, and Undo restores the set and stops that rest', async () => {
+    testStore.dispatch(setActivities([plank()]));
+    await renderScreen({ activityId: 'plank' }, undefined, {
+      ...ON,
+      autoRestTimer: true,
+    });
+
+    await startTimer('Plank');
+    elapse(31000);
+    expect(timerActions.getTimerState()).toMatchObject({
+      activityId: 'plank',
+      isRest: true,
+      isRunning: true,
+    });
+
+    fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+
+    expect(sets('plank')).toEqual([false, false, false]);
+    expectProgress('Set 1 of 3', 0, 3);
+    expect(timerActions.getTimerState().isRunning).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
+      'Set 1 marked incomplete.'
+    );
+  });
+
+  it('completes a timer that finished in the background once on return', async () => {
+    testStore.dispatch(setActivities([plank()]));
+    await renderScreen({ activityId: 'plank' }, undefined, ON);
+
+    await startTimer('Plank');
+    setAppState('background');
+    elapse(45000);
+    expect(sets('plank')).toEqual([false, false, false]);
+
+    setAppState('active');
+    setAppState('background');
+    setAppState('active');
+
+    expect(sets('plank')).toEqual([true, false, false]);
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
   });
 });

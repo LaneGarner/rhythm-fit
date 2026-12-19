@@ -165,8 +165,8 @@ test('CSV keeps zero-set activities, multiline notes, quotes, Unicode and protec
   const first = rows.find(row => row[0] === 'first');
   assert.equal(first[3], '\'=HYPERLINK("bad")');
   assert.equal(first[5], 'Hello, "world"\n🏋️');
-  assert.equal(first[17], '-5');
-  assert.ok(rows.some(row => row[0] === 'empty' && row[14] === ''));
+  assert.equal(first[18], '-5');
+  assert.ok(rows.some(row => row[0] === 'empty' && row[15] === ''));
 });
 test('text includes every measurement and notes and respects the chosen range', () => {
   const source = fixture();

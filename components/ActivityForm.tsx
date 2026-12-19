@@ -15,7 +15,6 @@ import React, {
 import {
   Alert,
   Keyboard,
-  Modal,
   Platform,
   ScrollView,
   Text,
@@ -37,13 +36,21 @@ import {
   TrackingField,
 } from '../shared/activity';
 import ActivityNameInput from './ActivityNameInput';
+import InlineError from './InlineError';
 import DurationPickerModal from './DurationPickerModal';
 import NumericWheelModal from './NumericWheelModal';
 import PlateCalculatorModal from './PlateCalculatorModal';
+import PickerSheet from './PickerSheet';
 import PlateIcon from './PlateIcon';
 import { ProgressionSection } from './ProgressionSection';
 import RecurringActivityModal from './RecurringActivityModal';
 import { secondsToTimeString } from '../utils/timeFormat';
+import {
+  parseSetDistance,
+  resolveSetInputs,
+  setFieldErrorKey,
+  type SetNumberField,
+} from '../shared/inputValidation';
 
 interface ActivityFormProps {
   mode: 'create' | 'edit';
@@ -62,10 +69,14 @@ interface ActivityFormProps {
   hideDate?: boolean;
   hideHeader?: boolean;
   hideRecurring?: boolean;
+  /** Called when a wheel or date picker sheet opens or closes. */
+  onPickerOpenChange?: (open: boolean) => void;
 }
 
 export interface ActivityFormHandle {
   getCurrentActivity(): Activity | null;
+  /** Shows inline errors for invalid set values; false if any. */
+  validateSets(): boolean;
 }
 
 function ActivityForm(
@@ -86,6 +97,7 @@ function ActivityForm(
     hideDate,
     hideHeader,
     hideRecurring,
+    onPickerOpenChange,
   }: ActivityFormProps,
   ref: React.Ref<ActivityFormHandle>
 ) {
@@ -142,9 +154,27 @@ function ActivityForm(
     field: 'reps' | 'weight';
   } | null>(null);
 
+  // While a picker sheet is open, the header's Cancel and Save are hidden
+  // rather than left dimmed behind the backdrop (#76).
+  const pickerOpen =
+    showDatePicker || durationPickerSetId !== null || wheelTarget !== null;
+  const onPickerOpenChangeRef = useRef(onPickerOpenChange);
+  onPickerOpenChangeRef.current = onPickerOpenChange;
+  useEffect(() => {
+    onPickerOpenChangeRef.current?.(pickerOpen);
+  }, [pickerOpen]);
+  useEffect(() => () => onPickerOpenChangeRef.current?.(false), []);
+
   const notesInputRef = useRef<TextInput>(null);
   const scrollViewRef = useRef<ScrollView>(null);
   const setInputRefs = useRef<{ [key: string]: TextInput | null }>({});
+  // Picker triggers, so focus can return to them when a picker closes.
+  const dateTriggerRef = useRef<View>(null);
+  const pickerTriggerRefs = useRef<{ [key: string]: View | null }>({});
+  const pickerReturnFocusRef = useRef<View | null>(null);
+  const openPickerFrom = (key: string) => {
+    pickerReturnFocusRef.current = pickerTriggerRefs.current[key] ?? null;
+  };
 
   // Keyboard listeners
   useEffect(() => {
@@ -217,7 +247,7 @@ function ActivityForm(
     }
   };
 
-  const handleDatePickerDone = () => {
+  const handleDatePickerSave = () => {
     setSelectedDate(tempSelectedDate);
     setShowDatePicker(false);
   };
@@ -239,6 +269,9 @@ function ActivityForm(
       newErrors.type = 'Required field';
     }
 
+    const resolved = resolveSetInputs(sets, distanceText);
+    Object.assign(newErrors, resolved.errors);
+
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
       return;
@@ -251,7 +284,7 @@ function ActivityForm(
       name: activityName.trim(),
       completed: initialActivity?.completed || false,
       notes: notes.trim() || undefined,
-      sets: sets,
+      sets: resolved.sets,
       recurring: recurringConfig || undefined,
       trackingFields: trackingFields,
       workoutLocation: showWorkoutLocation ? workoutLocation : undefined,
@@ -276,7 +309,7 @@ function ActivityForm(
         name: activityName.trim(),
         completed: initialActivity?.completed || false,
         notes: notes.trim() || undefined,
-        sets: sets,
+        sets: resolveSetInputs(sets, distanceText).sets,
         recurring: recurringConfig || undefined,
         trackingFields: trackingFields,
         workoutLocation: showWorkoutLocation ? workoutLocation : undefined,
@@ -284,6 +317,12 @@ function ActivityForm(
         supersetPosition: initialActivity?.supersetPosition,
         order: initialActivity?.order,
       }),
+      validateSets: () => {
+        const { errors: invalid } = resolveSetInputs(sets, distanceText);
+        if (Object.keys(invalid).length === 0) return true;
+        setErrors(previous => ({ ...previous, ...invalid }));
+        return false;
+      },
     }),
     [
       initialActivity,
@@ -292,12 +331,23 @@ function ActivityForm(
       activityName,
       notes,
       sets,
+      distanceText,
       recurringConfig,
       trackingFields,
       showWorkoutLocation,
       workoutLocation,
     ]
   );
+
+  const clearSetFieldError = (setId: string, field: SetNumberField) => {
+    const key = setFieldErrorKey(setId, field);
+    setErrors(previous => {
+      if (!(key in previous)) return previous;
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+  };
 
   const handleNameSelect = (name: string, type?: string) => {
     setActivityName(name);
@@ -372,6 +422,7 @@ function ActivityForm(
   ) => {
     const set = sets.find(item => item.id === setId);
     if (!set) return;
+    clearSetFieldError(setId, field);
 
     if (mode === 'edit') {
       setBulkEdit(previous => {
@@ -442,8 +493,19 @@ function ActivityForm(
       {!hideHeader && (
         <AppHeader
           clearsTopTabBar
-          leftAction={<HeaderButton label="Cancel" onPress={onCancel} />}
-          rightAction={<HeaderButton label={saveButtonLabel || 'Save'} onPress={handleSave} />}
+          leftAction={
+            pickerOpen ? undefined : (
+              <HeaderButton label="Cancel" onPress={onCancel} />
+            )
+          }
+          rightAction={
+            pickerOpen ? undefined : (
+              <HeaderButton
+                label={saveButtonLabel || 'Save'}
+                onPress={handleSave}
+              />
+            )
+          }
         >
           <Text style={{ fontSize: 17, fontWeight: '600', color: colors.text, textAlign: 'center' }}>
             {headerTitle || (mode === 'create' ? 'New Activity' : 'Edit Activity')}
@@ -539,10 +601,14 @@ function ActivityForm(
                 Date
               </Text>
               <TouchableOpacity
+                ref={dateTriggerRef}
                 onPress={() => {
                   setTempSelectedDate(selectedDate);
                   setShowDatePicker(true);
                 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Date, ${dayjs(selectedDate).format('dddd, MMMM D, YYYY')}`}
+                accessibilityHint="Opens the date picker"
                 className="px-4 py-3 border rounded-lg flex-row justify-between items-center"
                 style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder }}
               >
@@ -770,7 +836,16 @@ function ActivityForm(
                         </View>
                         {field === 'time' ? (
                           <TouchableOpacity
-                            onPress={() => setDurationPickerSetId(set.id)}
+                            ref={node => {
+                              pickerTriggerRefs.current[`${set.id}-time`] =
+                                node;
+                            }}
+                            onPress={() => {
+                              openPickerFrom(`${set.id}-time`);
+                              setDurationPickerSetId(set.id);
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Edit time for set ${index + 1}`}
                             className="px-3 py-2 border rounded-lg"
                             style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, minHeight: 42 }}
                           >
@@ -806,9 +881,14 @@ function ActivityForm(
                           />
                         ) : field === 'reps' || field === 'weight' ? (
                           <TouchableOpacity
-                            onPress={() =>
-                              setWheelTarget({ setId: set.id, field })
-                            }
+                            ref={node => {
+                              pickerTriggerRefs.current[`${set.id}-${field}`] =
+                                node;
+                            }}
+                            onPress={() => {
+                              openPickerFrom(`${set.id}-${field}`);
+                              setWheelTarget({ setId: set.id, field });
+                            }}
                             className="px-3 py-2 border rounded-lg"
                             style={{ backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, minHeight: 42, justifyContent: 'center' }}
                             accessibilityRole="button"
@@ -847,6 +927,7 @@ function ActivityForm(
                                   ...prev,
                                   [set.id]: text,
                                 }));
+                                clearSetFieldError(set.id, 'distance');
                                 return;
                               }
                               handleUpdateSet(set.id, {
@@ -857,10 +938,18 @@ function ActivityForm(
                               if (field === 'distance') {
                                 const text = distanceText[set.id];
                                 if (text != null) {
+                                  const distance = parseSetDistance(text);
+                                  if (!distance.ok) {
+                                    // Keep the text so it can be fixed.
+                                    setErrors(previous => ({
+                                      ...previous,
+                                      [setFieldErrorKey(set.id, 'distance')]:
+                                        distance.error,
+                                    }));
+                                    return;
+                                  }
                                   handleUpdateSet(set.id, {
-                                    distance: text
-                                      ? parseFloat(text)
-                                      : undefined,
+                                    distance: distance.value,
                                   });
                                   setDistanceText(prev => {
                                     const next = { ...prev };
@@ -880,16 +969,26 @@ function ActivityForm(
                             onSubmitEditing={() => Keyboard.dismiss()}
                             onFocus={() => {
                               if (field === 'distance') {
-                                setDistanceText(prev => ({
-                                  ...prev,
-                                  [set.id]:
-                                    value != null ? value.toString() : '',
-                                }));
+                                // Keep invalid text from a previous blur.
+                                setDistanceText(prev =>
+                                  prev[set.id] != null
+                                    ? prev
+                                    : {
+                                        ...prev,
+                                        [set.id]:
+                                          value != null ? value.toString() : '',
+                                      }
+                                );
                               }
                               setTimeout(() => {
                                 scrollToSetInput(`${set.id}-${field}`);
                               }, 100);
                             }}
+                          />
+                        )}
+                        {field !== 'band' && (
+                          <InlineError
+                            message={errors[setFieldErrorKey(set.id, field)]}
                           />
                         )}
                       </View>
@@ -1198,104 +1297,66 @@ function ActivityForm(
         </View>
       </ScrollView>
 
-      {/* Sticky Save Button */}
-      {/* Date Picker Modal */}
-      <Modal
+      {/* Date Picker Sheet */}
+      <PickerSheet
         visible={showDatePicker}
-        animationType="slide"
-        presentationStyle="overFullScreen"
-        transparent={true}
+        title="Select Date"
+        onSave={handleDatePickerSave}
+        onCancel={handleDatePickerCancel}
+        returnFocusRef={dateTriggerRef}
       >
-        <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-          {/* Backdrop */}
-          <TouchableOpacity
-            style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }}
-            activeOpacity={1}
-            onPress={handleDatePickerCancel}
-          />
-          {/* Bottom Sheet Content */}
-          <View
-            className={`rounded-t-3xl ${isDark ? 'bg-zinc-900' : 'bg-white'}`}
-            style={{ paddingBottom: 32, paddingTop: 8, paddingHorizontal: 0 }}
+        {/* Selected Date Display + Today Button */}
+        <View
+          className={`flex-row items-center justify-between p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
+        >
+          <Text
+            className={`text-lg font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}
           >
-            {/* Header */}
-            <View
-              className={`p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
-            >
-              <View className="flex-row justify-between items-center">
-                <TouchableOpacity onPress={handleDatePickerCancel}>
-                  <Text
-                    className="text-lg" style={{ color: colors.primary.foreground }}
-                  >
-                    Cancel
-                  </Text>
-                </TouchableOpacity>
-                <Text
-                  className={`text-xl font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}
-                >
-                  Select Date
-                </Text>
-                <TouchableOpacity onPress={handleDatePickerDone}>
-                  <Text
-                    className="text-lg font-semibold" style={{ color: colors.primary.foreground }}
-                  >
-                    Done
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-            {/* Selected Date Display + Today Button */}
-            <View
-              className={`flex-row items-center justify-between p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
-            >
-              <Text
-                className={`text-lg font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}
-              >
-                {dayjs(tempSelectedDate).format('dddd, MMMM D, YYYY')}
-              </Text>
-              <TouchableOpacity
-                onPress={() => setTempSelectedDate(new Date())}
-                style={{
-                  marginLeft: 12,
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                  borderRadius: 8,
-                  backgroundColor: colors.primary.background,
-                }}
-              >
-                <Text
-                  style={{
-                    color: colors.primary.foreground,
-                    fontWeight: '600',
-                    fontSize: 16,
-                  }}
-                >
-                  Today
-                </Text>
-              </TouchableOpacity>
-            </View>
-            {/* Date Picker */}
-            <View
+            {dayjs(tempSelectedDate).format('dddd, MMMM D, YYYY')}
+          </Text>
+          <TouchableOpacity
+            onPress={() => setTempSelectedDate(new Date())}
+            accessibilityRole="button"
+            accessibilityLabel="Select today"
+            style={{
+              marginLeft: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 8,
+              backgroundColor: colors.primary.background,
+            }}
+          >
+            <Text
               style={{
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingVertical: 8,
+                color: colors.primary.foreground,
+                fontWeight: '600',
+                fontSize: 16,
               }}
             >
-              <DateTimePicker
-                value={tempSelectedDate}
-                mode="date"
-                display="spinner"
-                onChange={handleDateChange}
-                maximumDate={new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)}
-                minimumDate={new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)}
-                style={{ height: 200, width: '100%' }}
-                themeVariant={isDark ? 'dark' : 'light'}
-              />
-            </View>
-          </View>
+              Today
+            </Text>
+          </TouchableOpacity>
         </View>
-      </Modal>
+        {/* Date Picker */}
+        <View
+          style={{
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingVertical: 8,
+          }}
+        >
+          <DateTimePicker
+            value={tempSelectedDate}
+            mode="date"
+            display="spinner"
+            onChange={handleDateChange}
+            maximumDate={new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)}
+            minimumDate={new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)}
+            style={{ height: 200, width: '100%' }}
+            themeVariant={isDark ? 'dark' : 'light'}
+          />
+        </View>
+      </PickerSheet>
 
       {/* Recurring Modal */}
       <RecurringActivityModal
@@ -1321,6 +1382,7 @@ function ActivityForm(
           setDurationPickerSetId(null);
         }}
         onCancel={() => setDurationPickerSetId(null)}
+        returnFocusRef={pickerReturnFocusRef}
       />
 
       {/* Reps/Weight Wheel Modal */}
@@ -1343,6 +1405,7 @@ function ActivityForm(
           setWheelTarget(null);
         }}
         onCancel={() => setWheelTarget(null)}
+        returnFocusRef={pickerReturnFocusRef}
       />
 
       {/* Plate Calculator Modal */}

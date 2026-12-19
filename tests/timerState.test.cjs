@@ -462,3 +462,26 @@ test('formatTimerClock pads and does not cap minutes', () => {
   assert.equal(t.formatTimerClock(3600), '60:00');
   assert.equal(t.formatTimerClock(6125), '102:05');
 });
+
+test('timer heading names an activity countdown, a rest, or the mode (#77)', () => {
+  assert.deepEqual(t.TIMER_MODES, ['countUp', 'countDown', 'emom']);
+  assert.equal(t.timerHeading(timer()), 'Count Up timer');
+  assert.equal(
+    t.timerHeading(timer({ mode: 'countDown' })),
+    'Count Down timer'
+  );
+  assert.equal(t.timerHeading(timer({ mode: 'emom' })), 'EMOM timer');
+  const active = { activityId: 'a', mode: 'countDown' };
+  assert.equal(
+    t.timerHeading(timer({ ...active, isRest: true })),
+    'Rest timer'
+  );
+  assert.equal(
+    t.timerHeading(
+      timer({ ...active, activityCountdown: { setId: 's', seconds: 30 } })
+    ),
+    'Activity timer'
+  );
+  // A stale rest flag without an owning activity falls back to the mode.
+  assert.equal(t.timerHeading(timer({ isRest: true })), 'Count Up timer');
+});

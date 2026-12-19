@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -7,10 +7,15 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import DurationPickerModal from './DurationPickerModal';
 import TimerDigits from './TimerDigits';
 import { useTimer } from '../context/TimerContext';
 import { useTheme } from '../theme/ThemeContext';
-import { shouldStackTimerActions } from '../utils/activityControlLayout';
+import {
+  getExpandedTimerMetrics,
+  shouldStackFlankedTimer,
+  shouldStackTimerActions,
+} from '../utils/activityControlLayout';
 
 interface StickyCompactTimerProps {
   activityId: string;
@@ -31,8 +36,8 @@ export default function StickyCompactTimer({
   const backgroundColor =
     colorScheme === 'dark' ? colors.background : colors.surface;
   const { width, fontScale } = useWindowDimensions();
-  const actionButtonWidth = Math.ceil(32 + 56 * fontScale);
   const stackActions = shouldStackTimerActions(width, fontScale);
+  const stackFlanked = shouldStackFlankedTimer(width, fontScale);
   const {
     timer,
     startTimer,
@@ -41,8 +46,12 @@ export default function StickyCompactTimer({
     pauseTimer,
     resumeTimer,
     resetTimer,
+    setTargetSeconds,
+    setEmomInterval,
     formatTime,
   } = useTimer();
+  const [editingDuration, setEditingDuration] = useState(false);
+  const clockRef = useRef<View>(null);
 
   const hasTimer = timer.activityId !== null;
   const isTimerRunning = hasTimer && timer.isRunning;
@@ -59,25 +68,36 @@ export default function StickyCompactTimer({
         timer.emomCurrentRound > 0 &&
         timerSeconds < timer.emomIntervalSeconds &&
         timerSeconds > 0));
+  const isEmom = timer.mode === 'emom';
+  const emomActive = isEmom && hasTimer && timer.emomCurrentRound > 0;
+  const canEditDuration =
+    !timer.isRunning &&
+    !(hasTimer && timer.isRest) &&
+    (isEmom ||
+      (timer.mode === 'countDown' && !(hasTimer && timer.activityCountdown)));
+  const duration = isEmom ? timer.emomIntervalSeconds : timer.targetSeconds;
+
+  const displayTime = formatTime(
+    hasTimer
+      ? timerSeconds
+      : timer.mode === 'countDown'
+        ? timer.targetSeconds
+        : isEmom
+          ? timer.emomIntervalSeconds
+          : 0
+  );
+  const { clockFontSize, buttonWidth, buttonHeight } = getExpandedTimerMetrics(
+    width,
+    displayTime.length
+  );
 
   const dockAt = Math.max(1, threshold ?? 1);
-  const digitsSize =
-    threshold === null
-      ? 72
-      : scrollY.interpolate({
-          inputRange: [Math.max(0, dockAt - 80), dockAt],
-          outputRange: [72, 32],
-          extrapolate: 'clamp',
-        });
-
-  const topPadding =
-    threshold === null
-      ? 0
-      : scrollY.interpolate({
-          inputRange: [Math.max(0, dockAt - 80), dockAt],
-          outputRange: [0, 4],
-          extrapolate: 'clamp',
-        });
+  const [docked, setDocked] = useState(false);
+  useEffect(() => {
+    if (threshold === null) return;
+    const id = scrollY.addListener(({ value }) => setDocked(value >= dockAt));
+    return () => scrollY.removeListener(id);
+  }, [scrollY, threshold, dockAt]);
 
   const handleStart = () => {
     if (hasTimer && timer.activityCountdown) {
@@ -108,153 +128,262 @@ export default function StickyCompactTimer({
     }
   };
 
-  return (
-    <Animated.View
-      style={{
-        backgroundColor,
-        borderBottomWidth: 1,
-        borderBottomColor: colors.border,
-        paddingTop: topPadding,
-        paddingBottom: 10,
-        paddingHorizontal: 16,
-        alignItems: 'center',
-        gap: 4,
-      }}
-    >
-      {hasTimer && (timer.activityCountdown || timer.isRest) && (
-        <Text
-          style={{
-            color: colors.textSecondary,
-            fontWeight: '600',
-            textAlign: 'center',
-          }}
-        >
-          {timer.activityCountdown ? 'Activity timer' : 'Rest timer'}
-        </Text>
-      )}
-      <View
-        style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}
-      >
-        <TimerDigits
-          animatedSize={digitsSize}
-          compact
-          value={formatTime(
-            hasTimer
-              ? timerSeconds
-              : timer.mode === 'countDown'
-                ? timer.targetSeconds
-                : timer.mode === 'emom'
-                  ? timer.emomIntervalSeconds
-                  : 0
-          )}
-        />
-        {timer.mode === 'emom' && hasTimer && timer.emomCurrentRound > 0 && (
-          <Text
-            style={{
-              fontSize: 12,
-              fontWeight: '600',
-              color: colors.textSecondary,
-              marginLeft: 8,
-            }}
-            accessibilityLabel={`Round ${timer.emomCurrentRound} of ${timer.emomTotalRounds}`}
-          >
-            R{timer.emomCurrentRound}/{timer.emomTotalRounds}
-          </Text>
-        )}
-      </View>
-      <View
-        style={{
-          flexDirection: stackActions ? 'column' : 'row',
-          gap: 8,
-          width: stackActions ? '100%' : undefined,
-        }}
-      >
-        {!isTimerRunning ? (
-          <TouchableOpacity
-            onPress={isPaused ? resumeTimer : handleStart}
-            style={{
-              backgroundColor,
-              borderWidth: 2,
-              borderColor: colors.success.foreground,
-              paddingHorizontal: 14,
-              width: stackActions ? '100%' : actionButtonWidth,
-              alignItems: 'center',
-              justifyContent: 'center',
-              minHeight: 44,
-              paddingVertical: 6,
-              borderRadius: 6,
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={isPaused ? 'Resume timer' : 'Start timer'}
-          >
-            <Text
-              style={{
-                color: colors.success.foreground,
-                fontWeight: '600',
-                fontSize: 13,
-              }}
-            >
-              {isPaused ? 'Resume' : 'Start'}
-            </Text>
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            onPress={pauseTimer}
-            style={{
-              backgroundColor,
-              borderWidth: 2,
-              borderColor: colors.warning.foreground,
-              paddingHorizontal: 14,
-              width: stackActions ? '100%' : actionButtonWidth,
-              alignItems: 'center',
-              justifyContent: 'center',
-              minHeight: 44,
-              paddingVertical: 6,
-              borderRadius: 6,
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Pause timer"
-          >
-            <Text
-              style={{
-                color: colors.warning.foreground,
-                fontWeight: '600',
-                fontSize: 13,
-              }}
-            >
-              Pause
-            </Text>
-          </TouchableOpacity>
-        )}
+  const primary = isTimerRunning
+    ? {
+        label: 'Pause',
+        a11y: 'Pause timer',
+        color: colors.warning.foreground,
+        onPress: pauseTimer,
+      }
+    : {
+        label: isPaused ? 'Resume' : 'Start',
+        a11y: isPaused ? 'Resume timer' : 'Start timer',
+        color: colors.success.foreground,
+        onPress: isPaused ? resumeTimer : handleStart,
+      };
+  const resetColor = hasTimer ? colors.error.foreground : colors.border;
+
+  // `size` sets the expanded (flanked) or docked button dimensions.
+  const renderButtons = (size: object, fill: boolean) => {
+    const base = {
+      backgroundColor,
+      borderWidth: 1.5,
+      alignItems: 'center' as const,
+      justifyContent: 'center' as const,
+      ...size,
+      ...(fill ? { flex: 1, width: undefined } : {}),
+    };
+    const label = { fontWeight: '600' as const, fontSize: 15 };
+    return {
+      primaryButton: (
         <TouchableOpacity
+          key="primary"
+          onPress={primary.onPress}
+          style={{ ...base, borderColor: primary.color }}
+          accessibilityRole="button"
+          accessibilityLabel={primary.a11y}
+        >
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            style={{ ...label, color: primary.color }}
+          >
+            {primary.label}
+          </Text>
+        </TouchableOpacity>
+      ),
+      resetButton: (
+        <TouchableOpacity
+          key="reset"
           onPress={onSkipRest ?? resetTimer}
           disabled={!hasTimer}
-          style={{
-            backgroundColor,
-            borderWidth: 2,
-            borderColor: hasTimer ? colors.error.foreground : colors.border,
-            width: stackActions ? '100%' : actionButtonWidth,
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: 44,
-            paddingVertical: 6,
-            borderRadius: 6,
-          }}
+          style={{ ...base, borderColor: resetColor }}
           accessibilityRole="button"
           accessibilityLabel={onSkipRest ? 'Skip rest' : 'Reset timer'}
           accessibilityState={{ disabled: !hasTimer }}
         >
           <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
             style={{
+              ...label,
               color: hasTimer ? colors.error.foreground : colors.textSecondary,
-              fontWeight: '600',
-              fontSize: 13,
             }}
           >
             {onSkipRest ? 'Skip' : 'Reset'}
           </Text>
         </TouchableOpacity>
+      ),
+    };
+  };
+
+  const durationPicker = editingDuration && (
+    <DurationPickerModal
+      visible
+      value={Math.min(duration, 99 * 60 + 59)}
+      maxMinutes={99}
+      returnFocusRef={clockRef}
+      onCancel={() => setEditingDuration(false)}
+      onConfirm={seconds => {
+        if (!timer.isRunning) {
+          if (isEmom) setEmomInterval(seconds ?? 1);
+          else setTargetSeconds(seconds ?? 0);
+        }
+        setEditingDuration(false);
+      }}
+    />
+  );
+
+  if (docked) {
+    const tag = emomActive
+      ? {
+          text: `R${timer.emomCurrentRound}/${timer.emomTotalRounds}`,
+          a11y: `Round ${timer.emomCurrentRound} of ${timer.emomTotalRounds}`,
+        }
+      : hasTimer && timer.isRest
+        ? { text: 'Rest', a11y: 'Rest timer' }
+        : hasTimer && timer.activityCountdown
+          ? { text: 'Set', a11y: 'Activity timer' }
+          : null;
+    const { primaryButton, resetButton } = renderButtons(
+      {
+        minHeight: 44,
+        minWidth: 72,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+      },
+      false
+    );
+    return (
+      <View
+        style={{
+          backgroundColor,
+          minHeight: 56,
+          paddingHorizontal: 16,
+          paddingVertical: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+          flexDirection: stackActions ? 'column' : 'row',
+          alignItems: stackActions ? 'stretch' : 'center',
+          justifyContent: 'space-between',
+          gap: stackActions ? 8 : 12,
+        }}
+      >
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: stackActions ? 'center' : 'flex-start',
+            gap: 8,
+            flexShrink: 1,
+          }}
+        >
+          <TimerDigits value={displayTime} size={28} />
+          {tag && (
+            <Text
+              accessibilityLabel={tag.a11y}
+              style={{
+                color: colors.textSecondary,
+                fontSize: 13,
+                fontWeight: '600',
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                borderRadius: 999,
+                overflow: 'hidden',
+                backgroundColor:
+                  colorScheme === 'dark'
+                    ? 'rgba(255, 255, 255, 0.08)'
+                    : colors.backgroundSecondary,
+              }}
+            >
+              {tag.text}
+            </Text>
+          )}
+        </View>
+        <View
+          style={{
+            flexDirection: stackActions ? 'column' : 'row',
+            gap: stackActions ? 8 : 14,
+          }}
+        >
+          {primaryButton}
+          {resetButton}
+        </View>
+        {durationPicker}
       </View>
-    </Animated.View>
+    );
+  }
+
+  const clockContainer = {
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    minHeight: 56,
+    justifyContent: 'center' as const,
+    alignItems: 'center' as const,
+    flexShrink: 1,
+  };
+  const clock = canEditDuration ? (
+    <TouchableOpacity
+      ref={clockRef}
+      onPress={() => setEditingDuration(true)}
+      accessibilityRole="button"
+      accessibilityLabel={`Edit timer duration, ${displayTime}`}
+      accessibilityHint="Double tap to edit duration"
+      style={{
+        ...clockContainer,
+        backgroundColor:
+          colorScheme === 'dark'
+            ? 'rgba(255, 255, 255, 0.06)'
+            : 'rgba(0, 0, 0, 0.05)',
+      }}
+    >
+      <TimerDigits value={displayTime} size={clockFontSize} />
+    </TouchableOpacity>
+  ) : (
+    <View
+      ref={clockRef}
+      style={{ ...clockContainer, backgroundColor: 'transparent' }}
+    >
+      <TimerDigits value={displayTime} size={clockFontSize} />
+    </View>
+  );
+
+  const flankedSize = {
+    minWidth: buttonWidth,
+    paddingHorizontal: 8,
+    minHeight: buttonHeight,
+    borderRadius: 14,
+  };
+  const { primaryButton, resetButton } = renderButtons(
+    stackFlanked && stackActions
+      ? { ...flankedSize, width: '100%' }
+      : flankedSize,
+    stackFlanked && !stackActions
+  );
+
+  return (
+    <View
+      style={{
+        backgroundColor,
+        paddingHorizontal: 16,
+        paddingTop: 6,
+        paddingBottom: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.border,
+      }}
+    >
+      {stackFlanked ? (
+        <View style={{ alignItems: 'center', gap: 16 }}>
+          {clock}
+          <View
+            style={{
+              flexDirection: stackActions ? 'column' : 'row',
+              alignSelf: 'stretch',
+              gap: 16,
+            }}
+          >
+            {resetButton}
+            {primaryButton}
+          </View>
+        </View>
+      ) : (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          {resetButton}
+          {clock}
+          {primaryButton}
+        </View>
+      )}
+      {durationPicker}
+    </View>
   );
 }

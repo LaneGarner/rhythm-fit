@@ -1,6 +1,7 @@
 import { Picker } from '@react-native-picker/picker';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Text, TouchableOpacity, View } from 'react-native';
+import React, { type RefObject, useEffect, useMemo, useState } from 'react';
+import { View } from 'react-native';
+import PickerSheet from './PickerSheet';
 import { buildWheelValues } from '../utils/weightIncrement';
 import { useTheme } from '../theme/ThemeContext';
 
@@ -15,6 +16,8 @@ interface NumericWheelModalProps {
   preserveValue?: boolean;
   onConfirm: (value: number | undefined) => void;
   onCancel: () => void;
+  /** The control that opened the picker; focus returns to it on close. */
+  returnFocusRef?: RefObject<unknown>;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -30,9 +33,9 @@ export default function NumericWheelModal({
   preserveValue = false,
   onConfirm,
   onCancel,
+  returnFocusRef,
 }: NumericWheelModalProps) {
-  const { colorScheme, colors } = useTheme();
-  const isDark = colorScheme === 'dark';
+  const { colors } = useTheme();
   const [tempValue, setTempValue] = useState(min);
 
   const values = useMemo(
@@ -49,7 +52,7 @@ export default function NumericWheelModal({
     setTempValue(preserveValue ? fallback : round2(clamped));
   }, [max, min, step, value, visible, preserveValue]);
 
-  const handleDone = () => {
+  const handleSave = () => {
     onConfirm(
       preserveValue && tempValue === value
         ? value
@@ -60,87 +63,36 @@ export default function NumericWheelModal({
   };
 
   return (
-    <Modal
+    <PickerSheet
       visible={visible}
-      animationType="slide"
-      presentationStyle="overFullScreen"
-      transparent={true}
+      title={title}
+      onSave={handleSave}
+      onCancel={onCancel}
+      returnFocusRef={returnFocusRef}
     >
-      <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-        <TouchableOpacity
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }}
-          activeOpacity={1}
-          onPress={onCancel}
-        />
-        <View
-          className="rounded-t-3xl"
-          style={{
-            backgroundColor: isDark ? colors.surface : '#ffffff',
-            paddingBottom: 32,
-            paddingTop: 8,
+      <View style={{ alignItems: 'center', paddingVertical: 12 }}>
+        <Picker
+          accessibilityLabel={`${title}, increment ${step}${unit ? ` ${unit}` : ''}`}
+          accessibilityValue={{
+            text: `${tempValue}${unit ? ` ${unit}` : ''}`,
+          }}
+          selectedValue={tempValue}
+          onValueChange={setTempValue}
+          style={{ width: 180, height: 200 }}
+          itemStyle={{
+            color: colors.text,
+            fontSize: 24,
           }}
         >
-          <View
-            className={`p-4 border-b ${isDark ? 'border-gray-700' : 'border-gray-200'}`}
-          >
-            <View className="flex-row justify-between items-center">
-              <TouchableOpacity
-                onPress={onCancel}
-                accessibilityRole="button"
-                style={{ minHeight: 44, justifyContent: 'center' }}
-              >
-                <Text
-                  className="text-lg"
-                  style={{ color: colors.primary.foreground }}
-                >
-                  Cancel
-                </Text>
-              </TouchableOpacity>
-              <Text
-                className={`text-xl font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}
-              >
-                {title}
-              </Text>
-              <TouchableOpacity
-                onPress={handleDone}
-                accessibilityRole="button"
-                style={{ minHeight: 44, justifyContent: 'center' }}
-              >
-                <Text
-                  className="text-lg font-semibold"
-                  style={{ color: colors.primary.foreground }}
-                >
-                  Done
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          <View style={{ alignItems: 'center', paddingVertical: 12 }}>
-            <Picker
-              accessibilityLabel={`${title}, increment ${step}${unit ? ` ${unit}` : ''}`}
-              accessibilityValue={{
-                text: `${tempValue}${unit ? ` ${unit}` : ''}`,
-              }}
-              selectedValue={tempValue}
-              onValueChange={setTempValue}
-              style={{ width: 180, height: 200 }}
-              itemStyle={{
-                color: colors.text,
-                fontSize: 24,
-              }}
-            >
-              {values.map(item => (
-                <Picker.Item
-                  key={item}
-                  label={`${item}${unit ? ` ${unit}` : ''}`}
-                  value={item}
-                />
-              ))}
-            </Picker>
-          </View>
-        </View>
+          {values.map(item => (
+            <Picker.Item
+              key={item}
+              label={`${item}${unit ? ` ${unit}` : ''}`}
+              value={item}
+            />
+          ))}
+        </Picker>
       </View>
-    </Modal>
+    </PickerSheet>
   );
 }

@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import FloatingAddButton from '../components/FloatingAddButton';
 import HeaderButton from '../components/HeaderButton';
+import InlineError from '../components/InlineError';
 import { useAuth } from '../context/AuthContext';
 import {
   addToLibrary,
@@ -40,6 +41,9 @@ export default function ActivityLibraryScreen({ navigation }: any) {
   const [editName, setEditName] = useState('');
   const [editType, setEditType] = useState('');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const activityTypes = getActivityTypes();
 
@@ -79,6 +83,8 @@ export default function ActivityLibraryScreen({ navigation }: any) {
     setEditingItem(item);
     setEditName(item.name);
     setEditType(item.type);
+    setNameError(null);
+    setSaveError(null);
   };
 
   const handleDeleteWithMenu = (item: LibraryItem) => {
@@ -91,53 +97,50 @@ export default function ActivityLibraryScreen({ navigation }: any) {
     setEditingItem(null);
     setEditName('');
     setEditType('weight-training');
-  };
-
-  const handleSaveCreate = async () => {
-    if (!editName.trim()) {
-      Alert.alert('Error', 'Activity name cannot be empty');
-      return;
-    }
-
-    const token = await getAccessToken();
-    const result = await addToLibrary(token, {
-      name: toTitleCase(editName.trim()),
-      type: editType,
-    });
-
-    if (result.success) {
-      setIsCreating(false);
-      await loadLibrary();
-    } else {
-      Alert.alert('Error', result.error || 'Failed to create activity');
-    }
+    setNameError(null);
+    setSaveError(null);
   };
 
   const closeModal = () => {
     setEditingItem(null);
     setIsCreating(false);
+    setNameError(null);
+    setSaveError(null);
   };
 
-  const handleSaveEdit = async () => {
-    if (!editingItem) return;
-
-    if (!editName.trim()) {
-      Alert.alert('Error', 'Activity name cannot be empty');
+  /** Saves the modal, keeping it open with an inline error on failure. */
+  const handleSave = async () => {
+    if (saving) return;
+    const name = editName.trim();
+    if (!name) {
+      setNameError('Enter an activity name.');
       return;
     }
+    if (!isCreating && !editingItem) return;
 
-    const token = await getAccessToken();
-    const result = await updateLibraryItem(token, editingItem.id!, {
-      name: toTitleCase(editName.trim()),
-      type: editType,
-    });
-
-    if (result.success) {
-      setEditingItem(null);
-      await loadLibrary();
-    } else {
-      Alert.alert('Error', result.error || 'Failed to update activity');
+    setSaving(true);
+    setSaveError(null);
+    const fallbackError = isCreating
+      ? "Couldn't create the activity. Try again."
+      : "Couldn't update the activity. Try again.";
+    try {
+      const token = await getAccessToken();
+      const item = { name: toTitleCase(name), type: editType };
+      const result = isCreating
+        ? await addToLibrary(token, item)
+        : await updateLibraryItem(token, editingItem!.id!, item);
+      if (!result.success) {
+        setSaveError(result.error || fallbackError);
+        return;
+      }
+    } catch {
+      setSaveError(fallbackError);
+      return;
+    } finally {
+      setSaving(false);
     }
+    closeModal();
+    await loadLibrary();
   };
 
   const getTypeLabel = (type: string) => {
@@ -341,6 +344,7 @@ export default function ActivityLibraryScreen({ navigation }: any) {
         visible={editingItem !== null || isCreating}
         animationType="slide"
         presentationStyle="pageSheet"
+        onRequestClose={closeModal}
       >
         <View style={{ flex: 1, backgroundColor: colors.modalBackground }}>
           {/* Modal Header */}
@@ -348,7 +352,10 @@ export default function ActivityLibraryScreen({ navigation }: any) {
             className={`p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
           >
             <View className="flex-row justify-between items-center">
-              <TouchableOpacity onPress={closeModal}>
+              <TouchableOpacity
+                onPress={closeModal}
+                accessibilityRole="button"
+              >
                 <Text
                   className="text-lg" style={{ color: colors.primary.foreground }}
                 >
@@ -361,7 +368,10 @@ export default function ActivityLibraryScreen({ navigation }: any) {
                 {isCreating ? 'New Activity' : 'Edit Activity'}
               </Text>
               <TouchableOpacity
-                onPress={isCreating ? handleSaveCreate : handleSaveEdit}
+                onPress={handleSave}
+                disabled={saving}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: saving, busy: saving }}
               >
                 <Text
                   className="text-lg font-semibold" style={{ color: colors.primary.foreground }}
@@ -390,9 +400,12 @@ export default function ActivityLibraryScreen({ navigation }: any) {
               </Text>
               <TextInput
                 value={editName}
-                onChangeText={text =>
-                  setEditName(isCreating ? toTitleCase(text) : text)
-                }
+                onChangeText={text => {
+                  setEditName(isCreating ? toTitleCase(text) : text);
+                  setNameError(null);
+                  setSaveError(null);
+                }}
+                accessibilityLabel="Activity name"
                 placeholder="Enter activity name"
                 placeholderTextColor={colors.textSecondary}
                 className={`px-4 border rounded-lg ${
@@ -405,11 +418,14 @@ export default function ActivityLibraryScreen({ navigation }: any) {
                   fontSize: 16,
                   paddingTop: 0,
                   paddingBottom: 0,
+                  ...(nameError && { borderColor: colors.error.foreground }),
                 }}
                 autoCapitalize={isCreating ? 'words' : 'sentences'}
                 returnKeyType="done"
                 onSubmitEditing={() => Keyboard.dismiss()}
               />
+              <InlineError message={nameError} />
+              <InlineError message={saveError} />
             </View>
 
             {/* Type Selection */}
