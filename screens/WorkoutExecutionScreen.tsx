@@ -19,18 +19,18 @@ import {
   getSupersetLabel,
   getSupersetNames,
   isActivityComplete,
-} from '../utils/supersetUtils';
+} from '../shared/supersetUtils';
 import {
   buildExecutionUnits,
   ExecutionSetChange,
   getExecutionOutcome,
-} from '../utils/workoutExecution';
+} from '../shared/workoutExecution';
 import { watchWorkout } from '../modules/watch-workout';
 import {
   buildSessionItems,
   getUpcomingActivities,
   summarizeUpcomingSets,
-} from '../utils/workoutSession';
+} from '../shared/workoutSession';
 import WorkoutExecutionLayout from '../components/WorkoutExecutionLayout';
 import WorkoutExecutionSets from '../components/WorkoutExecutionSets';
 import PlateCalculatorModal from '../components/PlateCalculatorModal';

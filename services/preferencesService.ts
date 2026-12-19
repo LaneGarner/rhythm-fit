@@ -3,8 +3,8 @@ import { CoachProfile } from '../types/coachProfile';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
   NotificationSettings,
-  WeekStartDay,
 } from '../types/preferences';
+import { WeekStartDay } from '../shared/dateUtils';
 
 interface PreferencesResponse {
   first_day_of_week: number;

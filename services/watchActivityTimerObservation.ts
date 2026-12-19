@@ -1,9 +1,9 @@
-import type { Activity } from '../types/activity';
-import type { TimerState } from '../context/TimerContext';
-import type { SessionItem } from '../utils/workoutSession';
-import type { WatchActivityTimer } from '../utils/watchActivityTimer';
+import type { Activity } from '../shared/activity';
+import type { TimerState } from '../shared/timerState';
+import type { SessionItem } from '../shared/workoutSession';
+import type { WatchActivityTimer } from '../shared/watchActivityTimer';
 import type { TimerObservation } from './watchActivityTimerSync';
-import { buildExecutionUnits } from '../utils/workoutExecution';
+import { buildExecutionUnits } from '../shared/workoutExecution';
 
 export function observeWatchActivityTimer(
   records: Activity[],

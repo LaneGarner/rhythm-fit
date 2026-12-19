@@ -1,4 +1,4 @@
-import { Activity, SetData } from '../../types/activity';
+import { Activity, SetData } from '../../shared/activity';
 
 export const SEED_DATE = '2026-03-02';
 export const OTHER_DATE = '2026-03-03';

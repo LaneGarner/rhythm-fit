@@ -11,7 +11,7 @@ import {
   syncActivities,
   waitForActiveHistorySync,
 } from '../../services/syncService';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import {
   benchPress,
   legDay,

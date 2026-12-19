@@ -17,13 +17,13 @@ import {
 } from '../redux/activitySlice';
 import { RootState } from '../redux/store';
 import { useTheme } from '../theme/ThemeContext';
-import { Activity, RecurringConfig } from '../types/activity';
+import { Activity, RecurringConfig } from '../shared/activity';
 import {
   generateSupersetId,
   getNextSupersetPosition,
   getSupersetActivities,
   getSupersetLabel,
-} from '../utils/supersetUtils';
+} from '../shared/supersetUtils';
 
 dayjs.extend(isSameOrAfter);
 

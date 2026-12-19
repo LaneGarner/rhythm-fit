@@ -11,11 +11,18 @@ import { useAuth } from './AuthContext';
 import { useTimerActions, useTimerMetadata } from './TimerContext';
 import { store } from '../redux/store';
 import {
+  createWorkoutSession,
   nextSessionIndex,
   parseWorkoutSession,
+  restFromTimer,
+  restRemaining,
   SessionItem,
+  shouldAdoptRestDuration,
+  skipCurrentItem,
+  withRest,
   WorkoutSession,
-} from '../utils/workoutSession';
+  workoutSessionStorageKey,
+} from '../shared/workoutSession';
 
 interface SessionControls {
   session: WorkoutSession | null;
@@ -40,7 +47,7 @@ export function WorkoutSessionProvider({
   const timer = useTimerMetadata();
   const { startCountdown, pauseTimer, stopTimer, getTimerState } =
     useTimerActions();
-  const key = `rhythm_workout_session_v1:${user?.id || 'local'}`;
+  const key = workoutSessionStorageKey(user?.id);
   const [session, setSession] = useState<WorkoutSession | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const sessionRef = useRef<WorkoutSession | null>(null);
@@ -80,9 +87,7 @@ export function WorkoutSessionProvider({
       setSession(saved);
       setLoadedKey(key);
       if (saved?.rest) {
-        const remaining = saved.rest.endsAt
-          ? Math.max(0, Math.ceil((saved.rest.endsAt - Date.now()) / 1000))
-          : saved.rest.remaining;
+        const remaining = restRemaining(saved.rest, Date.now());
         if (remaining > 0) {
           const item = saved.items[saved.index];
           restoring.current = true;
@@ -115,14 +120,11 @@ export function WorkoutSessionProvider({
       restoring.current = false;
       return;
     }
-    const seconds = getTimerState().seconds;
-    const rest =
-      timer.isRest && seconds > 0
-        ? {
-            remaining: seconds,
-            ...(timer.isRunning ? { endsAt: Date.now() + seconds * 1000 } : {}),
-          }
-        : undefined;
+    const rest = restFromTimer(
+      { isRest: timer.isRest, isRunning: timer.isRunning },
+      getTimerState().seconds,
+      Date.now()
+    );
     commit({ ...value, rest });
   }, [
     timer.isRunning,
@@ -139,21 +141,14 @@ export function WorkoutSessionProvider({
   // restored remainder or a finished countdown must not shorten future rests.
   useEffect(() => {
     const value = sessionRef.current;
-    if (
-      loadedKey !== key ||
-      !value ||
-      value.rest ||
-      timer.isRunning ||
-      timer.activityCountdown ||
-      timer.mode !== 'countDown'
-    )
-      return;
-    const seconds = getTimerState().seconds;
-    if (
-      timer.targetSeconds > 0 &&
-      seconds === timer.targetSeconds &&
-      value.restDuration !== timer.targetSeconds
-    )
+    if (loadedKey !== key || !value) return;
+    const idleTimer = {
+      isRunning: timer.isRunning,
+      activityCountdown: timer.activityCountdown,
+      mode: timer.mode,
+      targetSeconds: timer.targetSeconds,
+    };
+    if (shouldAdoptRestDuration(value, idleTimer, getTimerState().seconds))
       commit({ ...value, restDuration: timer.targetSeconds });
   }, [
     timer.targetSeconds,
@@ -173,13 +168,7 @@ export function WorkoutSessionProvider({
       sessionRef.current?.items[sessionRef.current.index]?.id
     )
       stopTimer();
-    commit({
-      version: 1,
-      date,
-      items,
-      index: 0,
-      restDuration: timer.targetSeconds > 0 ? timer.targetSeconds : 120,
-    });
+    commit(createWorkoutSession(date, items, timer.targetSeconds));
   };
   const goToNext = (includeCurrent = false, fromId?: string) => {
     const value = sessionRef.current;
@@ -202,14 +191,7 @@ export function WorkoutSessionProvider({
     if (timer.activityId === value.items[value.index]?.id) stopTimer();
     const item = value.items[index];
     const seconds = value.restDuration;
-    commit({
-      ...value,
-      index,
-      rest: {
-        remaining: seconds,
-        endsAt: Date.now() + seconds * 1000,
-      },
-    });
+    commit(withRest({ ...value, index }, seconds, Date.now()));
     startCountdown(item.id, item.label, seconds);
     return value.items[index];
   };
@@ -221,21 +203,10 @@ export function WorkoutSessionProvider({
     const nextIndex = nextSessionIndex(value, store.getState().activities.data);
     // With only the current activity left, keep it available rather than end.
     if (nextIndex < 0) return value.items[value.index];
-    const items = [...value.items];
-    const [skipped] = items.splice(value.index, 1);
-    items.push(skipped);
-    const index = nextIndex - 1;
-    const item = items[index];
+    const skipped = skipCurrentItem(value, nextIndex);
+    const item = skipped.items[skipped.index];
     const seconds = value.restDuration;
-    commit({
-      ...value,
-      items,
-      index,
-      rest: {
-        remaining: seconds,
-        endsAt: Date.now() + seconds * 1000,
-      },
-    });
+    commit(withRest(skipped, seconds, Date.now()));
     startCountdown(item.id, item.label, seconds);
     return item;
   };
@@ -255,10 +226,7 @@ export function WorkoutSessionProvider({
   const startRest = (item: SessionItem, seconds: number) => {
     const value = sessionRef.current;
     if (!value || value.items[value.index]?.id !== item.id) return;
-    commit({
-      ...value,
-      rest: { remaining: seconds, endsAt: Date.now() + seconds * 1000 },
-    });
+    commit(withRest(value, seconds, Date.now()));
     startCountdown(item.id, item.label, seconds);
   };
   const visible = loadedKey === key ? session : null;

@@ -73,6 +73,21 @@ import RescheduleSheet from '../components/coach/RescheduleSheet';
 import CoachDashboard from './coach/CoachDashboard';
 import OnboardingFlowScreen from './onboarding/OnboardingFlowScreen';
 import { hasAIDataConsent } from '../services/aiConsentService';
+import {
+  buildMoveCandidates,
+  chatHistoryStorageKey,
+  ChatSession,
+  formatHistoryTitle,
+  formatWeekBoundaries,
+  fromServerMessages,
+  getUnchangedCalendarIds,
+  keepFailedSessions,
+  requestSessionTitle,
+  savedSessionTitle,
+  toConversationHistory,
+  toHistoryEntry,
+  upsertChatSession,
+} from '../shared/coachChat';
 
 import { palette } from '../theme/colors';
 
@@ -81,32 +96,6 @@ const GLOW_COLOR_DARK = palette.blue[500];
 
 dayjs.extend(isSameOrAfter);
 dayjs.extend(isSameOrBefore);
-
-const CHAT_TITLE_LIMIT = 50;
-
-function makeChatTitle(text: string) {
-  return text.length > CHAT_TITLE_LIMIT
-    ? `${text.slice(0, CHAT_TITLE_LIMIT - 1).trimEnd()}…`
-    : text;
-}
-
-interface ChatSession {
-  id: string;
-  title: string;
-  messages: any[];
-  timestamp: Date;
-}
-
-function formatHistoryTitle(session: ChatSession) {
-  const title = session.title;
-  if (title.length !== CHAT_TITLE_LIMIT || title.endsWith('…')) return title;
-
-  const firstMessage = session.messages.find(message => message.type === 'user');
-  const isLegacyPreview = firstMessage
-    ? firstMessage.text.startsWith(title) && firstMessage.text.length > title.length
-    : true;
-  return isLegacyPreview ? `${title.trimEnd()}…` : title;
-}
 
 export default function CoachScreen({ navigation, route }: any) {
   // Top-level Coach view: dashboard (default landing) vs the chat below.
@@ -307,7 +296,7 @@ export default function CoachScreen({ navigation, route }: any) {
   }, [isProcessing]);
 
   // Get user-specific storage key
-  const chatHistoryKey = `chat_history_${user?.id || 'anonymous'}`;
+  const chatHistoryKey = chatHistoryStorageKey(user?.id);
 
   // Load chat history on mount and when user changes
   useEffect(() => {
@@ -374,12 +363,8 @@ export default function CoachScreen({ navigation, route }: any) {
         if (token) {
           try {
             const sessions = await getChatSessions(token);
-            const formattedSessions: ChatSession[] = sessions.map(s => ({
-              id: s.id,
-              title: s.title,
-              messages: [], // Messages loaded on demand
-              timestamp: new Date(s.updated_at),
-            }));
+            // Messages load on demand
+            const formattedSessions = sessions.map(toHistoryEntry);
             setChatHistory(formattedSessions);
             return;
           } catch (err) {
@@ -412,23 +397,15 @@ export default function CoachScreen({ navigation, route }: any) {
     if (messages.length <= 1) return; // Don't save if only initial message
 
     // Find the first user message for the title
-    const firstUserMessage = messages.find(m => m.type === 'user');
-    const sessionTitle = firstUserMessage
-      ? makeChatTitle(firstUserMessage.text)
-      : 'Chat Session';
-
     const newSession: ChatSession = {
       id: currentSessionId,
-      title: sessionTitle,
+      title: savedSessionTitle(messages),
       messages: messages,
       timestamp: new Date(),
     };
 
     setChatHistory(prevHistory => {
-      const updatedHistory = [
-        newSession,
-        ...prevHistory.filter(s => s.id !== currentSessionId),
-      ];
+      const updatedHistory = upsertChatSession(prevHistory, newSession);
       // Save to storage asynchronously
       saveChatHistory(updatedHistory);
       return updatedHistory;
@@ -451,12 +428,10 @@ export default function CoachScreen({ navigation, route }: any) {
             token,
             session.id
           );
-          const formattedMessages = serverMessages.map((m, idx) => ({
-            id: `${session.id}-${idx}`,
-            type: m.role === 'user' ? ('user' as const) : ('bot' as const),
-            text: m.content,
-            timestamp: new Date(),
-          }));
+          const formattedMessages = fromServerMessages(
+            session.id,
+            serverMessages
+          );
           setMessages(
             formattedMessages.length > 0
               ? formattedMessages
@@ -551,18 +526,7 @@ export default function CoachScreen({ navigation, route }: any) {
               }
 
               if (failedIds.size) {
-                const remaining = chatHistory.filter(session => failedIds.has(session.id));
-                const remainingIds = new Set(remaining.map(session => session.id));
-                for (const session of sessions) {
-                  if (failedIds.has(session.id) && !remainingIds.has(session.id)) {
-                    remaining.push({
-                      id: session.id,
-                      title: session.title,
-                      messages: [],
-                      timestamp: new Date(session.updated_at),
-                    });
-                  }
-                }
+                const remaining = keepFailedSessions(chatHistory, sessions, failedIds);
                 await AsyncStorage.setItem(chatHistoryKey, JSON.stringify(remaining));
                 setChatHistory(remaining);
                 if (!failedIds.has(currentSessionId)) {
@@ -655,16 +619,7 @@ export default function CoachScreen({ navigation, route }: any) {
 
     try {
       // Map conversation history to valid OpenAI roles (type-safe)
-      const conversationHistory = messages
-        .filter(m => m.type === 'user' || m.type === 'bot')
-        .slice(-6)
-        .map(m => {
-          if (m.type === 'user') {
-            return { role: 'user' as const, content: m.text };
-          } else {
-            return { role: 'assistant' as const, content: m.text };
-          }
-        });
+      const conversationHistory = toConversationHistory(messages);
 
       if (!isAuthenticated) {
         setMessages(prev => [
@@ -690,10 +645,7 @@ export default function CoachScreen({ navigation, route }: any) {
         ...conversationHistory,
         { role: 'user' as const, content: currentInput },
       ];
-      const isFirstUserMessage = messages.length === 1;
-      const sessionTitle = isFirstUserMessage
-        ? makeChatTitle(currentInput)
-        : makeChatTitle(messages[1]?.text || 'Chat Session');
+      const sessionTitle = requestSessionTitle(messages, currentInput);
 
       // Create bot message ID but don't add to messages yet - show "Thinking..." first
       const botMessageId = (Date.now() + 1).toString();
@@ -707,14 +659,7 @@ export default function CoachScreen({ navigation, route }: any) {
         dayjs().format('YYYY-MM-DD')
       );
       const weekStart = getWeekStart();
-      const moveCandidates = activities
-        .filter(activity => activity.date >= weekStart.subtract(2, 'week').format('YYYY-MM-DD') &&
-          activity.date <= weekStart.add(5, 'week').format('YYYY-MM-DD'))
-        .slice(0, 200)
-        .map(({ id, date, name, completed, sets }) => ({
-          id, date, name, completed,
-          sets: sets?.map(({ reps, weight, time, distance, completed }) => ({ reps, weight, time, distance, completed })),
-        }));
+      const moveCandidates = buildMoveCandidates(activities, weekStart);
       const moveDates = new Map(moveCandidates.map(({ id, date }) => [id, date]));
       const candidateIds = new Set(moveDates.keys());
       const streamHandle = streamChatMessage(
@@ -763,12 +708,11 @@ export default function CoachScreen({ navigation, route }: any) {
             let finalContent = content;
             if (calendarOperations !== undefined) {
               const live = store.getState().activities.data;
-              const original = new Map(activities.map(activity => [activity.id, activity]));
-              const unchangedIds = new Set(live.filter(activity =>
-                activity === original.get(activity.id) ||
-                JSON.stringify(activity) === JSON.stringify(original.get(activity.id))
-              ).map(activity => activity.id));
-              const currentIds = new Set([...candidateIds].filter(id => unchangedIds.has(id)));
+              const { unchangedIds, currentIds } = getUnchangedCalendarIds(
+                live,
+                activities,
+                candidateIds
+              );
               const patch = previewCoachCalendar(calendarOperations, live, currentIds, unchangedIds);
               if (patch) {
                 setCalendarPreview(patch);
@@ -872,7 +816,7 @@ export default function CoachScreen({ navigation, route }: any) {
           aiDataConsent: true,
           activityContext:
             activityContext +
-            `\nCalendar week boundaries (inclusive): this week ${weekStart.format('YYYY-MM-DD')} through ${weekStart.add(6, 'day').format('YYYY-MM-DD')}; next week ${weekStart.add(7, 'day').format('YYYY-MM-DD')} through ${weekStart.add(13, 'day').format('YYYY-MM-DD')}.\n` +
+            formatWeekBoundaries(weekStart) +
             '\nAll-history overview:\n' +
             buildHistoryOverview(activities) +
             '\nSaved profile, equipment and schedule access:\n' +

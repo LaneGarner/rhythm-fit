@@ -1,4 +1,4 @@
-import { Activity, SetData } from '../types/activity';
+import { Activity, SetData } from './activity';
 import { buildSupersetRounds } from './supersetUtils';
 
 export interface ExecutionSetChange {

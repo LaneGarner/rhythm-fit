@@ -1,4 +1,4 @@
-import { Activity, SetData } from '../types/activity';
+import { Activity, SetData } from './activity';
 
 /**
  * Represents a group of activities for rendering - either a single activity or a superset

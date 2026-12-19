@@ -12,8 +12,8 @@ import {
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
 import { useTheme } from '../theme/ThemeContext';
-import { Activity } from '../types/activity';
-import { isActivityComplete } from '../utils/supersetUtils';
+import { Activity } from '../shared/activity';
+import { isActivityComplete } from '../shared/supersetUtils';
 import ShareWorkoutCard from './ShareWorkoutCard';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 

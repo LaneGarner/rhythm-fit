@@ -3,13 +3,13 @@ import dayjs from 'dayjs';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { darkColors } from '../theme/colors';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { formatActivitySetsSummary } from '../utils/shareUtils';
 import {
   groupActivitiesWithSupersets,
   getSupersetLabel,
   isActivityComplete,
-} from '../utils/supersetUtils';
+} from '../shared/supersetUtils';
 import Logo from './Logo';
 
 interface ShareWorkoutCardProps {

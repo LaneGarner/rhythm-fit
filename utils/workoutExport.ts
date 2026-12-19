@@ -1,4 +1,4 @@
-import type { Activity, SetData } from '../types/activity';
+import type { Activity, SetData } from '../shared/activity';
 
 export type ExportFormat = 'json' | 'csv' | 'text';
 export type ExportRange =

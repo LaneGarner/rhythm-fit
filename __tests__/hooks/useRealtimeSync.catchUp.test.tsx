@@ -6,7 +6,7 @@ import { AuthProvider } from '../../context/AuthContext';
 import { useRealtimeSync } from '../../hooks/useRealtimeSync';
 import { setSyncAuth } from '../../redux/syncMiddleware';
 import { clearSyncData } from '../../services/syncService';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import { benchPress, legDay } from '../fixtures/activities';
 import { makeSession } from '../fixtures/users';
 import { installFetch, RecordedRequest } from '../test-utils/fetch';

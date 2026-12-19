@@ -11,7 +11,7 @@ import { useSelector } from 'react-redux';
 import { RootState } from '../redux/store';
 import { formatSetSummary, getPreviousDays } from '../services/statsService';
 import { useTheme } from '../theme/ThemeContext';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 
 const DAY_LIMIT = 5;
 

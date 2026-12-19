@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Fuse, { IFuseOptions } from 'fuse.js';
 import { getApiEndpoint } from '../config/api';
-import { ActivityType } from '../types/activity';
+import { ActivityType } from '../shared/activity';
 
 const EXERCISES_CACHE_KEY = 'exercises_cache';
 const CACHE_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours

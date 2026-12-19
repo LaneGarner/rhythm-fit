@@ -19,8 +19,8 @@ module.exports = {
     'redux/**/*.ts',
     'context/AuthContext.tsx',
     'services/syncService.ts',
-    'utils/workoutExecution.ts',
-    'utils/supersetUtils.ts',
+    'shared/workoutExecution.ts',
+    'shared/supersetUtils.ts',
     'screens/WorkoutExecutionScreen.tsx',
   ],
 };

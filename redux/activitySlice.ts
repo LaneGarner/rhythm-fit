@@ -1,12 +1,12 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { RemoteActivity } from '../utils/activityRow';
 import { loadActivities } from '../utils/storage';
 import {
   generateSupersetId,
   getNextSupersetPosition,
   getSupersetActivities,
-} from '../utils/supersetUtils';
+} from '../shared/supersetUtils';
 
 interface ActivityState {
   data: Activity[];

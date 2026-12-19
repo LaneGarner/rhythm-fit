@@ -1,4 +1,4 @@
-import type { Activity, WorkoutLocation } from '../types/activity';
+import type { Activity, WorkoutLocation } from '../shared/activity';
 
 export const watchWorkoutTypes = {
   strength: 'Traditional strength training',

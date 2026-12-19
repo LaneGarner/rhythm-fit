@@ -5,7 +5,7 @@ import {
   type CalendarPatch,
 } from '../../services/coachCalendar';
 import { applyCoachCalendarChange } from '../../services/coachCalendarChange';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import {
   benchPress,
   OTHER_DATE,

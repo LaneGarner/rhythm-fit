@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import { palette } from '../theme/colors';
-import { Activity, ActivityType, SetData } from '../types/activity';
-import { isActivityComplete } from '../utils/supersetUtils';
+import { Activity, ActivityType, SetData } from '../shared/activity';
+import { isActivityComplete } from '../shared/supersetUtils';
 
 // Redux preserves unchanged activity objects; these caches can be shared by
 // Stats, Coach and progression without retaining discarded histories.

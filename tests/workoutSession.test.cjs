@@ -1,31 +1,22 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
-const ts = require('typescript');
-function load(file) {
-  const exports = {};
-  vm.runInNewContext(
-    ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS },
-    }).outputText,
-    {
-      exports,
-      require: name => load(path.resolve(path.dirname(file), `${name}.ts`)),
-    }
-  );
-  return exports;
-}
+const load = require('./helpers/loadTs.cjs')();
 const {
+  DEFAULT_REST_SECONDS,
   buildSessionItems,
+  createWorkoutSession,
   getUpcomingActivities,
   nextSessionIndex,
   parseWorkoutSession,
+  restFromTimer,
+  restRemaining,
+  shouldAdoptRestDuration,
+  skipCurrentItem,
   summarizeUpcomingSets,
-} = load(
-  path.resolve(__dirname, '../utils/workoutSession.ts')
-);
+  withRest,
+  workoutSessionStorageKey,
+} = load(path.resolve(__dirname, '../shared/workoutSession.ts'));
 const row = (id, extra = {}) => ({
   id,
   name: id,
@@ -112,7 +103,10 @@ test('preview includes separately listed repeats, skips completed entries, and k
   day[2].completed = true;
   assert.equal(getUpcomingActivities(s.items, 0, day)[0].id, 'squat-again');
   const preview = getUpcomingActivities(s.items, 1, day);
-  assert.deepEqual(Array.from(preview, activity => activity.id), ['pull', 'raise']);
+  assert.deepEqual(
+    Array.from(preview, activity => activity.id),
+    ['pull', 'raise']
+  );
   assert.equal(getUpcomingActivities(s.items, 3, day).length, 0);
 });
 
@@ -133,15 +127,126 @@ test('preview summarizes remaining sets with matching and varied targets', () =>
 });
 
 test('normal execution can preview from a completed activity in day order', () => {
-  const day = [row('squat', { completed: true, order: 0 }), row('press', { order: 1 })];
+  const day = [
+    row('squat', { completed: true, order: 0 }),
+    row('press', { order: 1 }),
+  ];
   const items = buildSessionItems(day, day[0].date, true);
   const preview = getUpcomingActivities(items, 0, day);
-  assert.deepEqual(Array.from(preview, activity => activity.id), ['press']);
+  assert.deepEqual(
+    Array.from(preview, activity => activity.id),
+    ['press']
+  );
 });
 
 test('session preview only looks at the selected entries', () => {
-  const day = [row('squat', { order: 0 }), row('press', { order: 1 }), row('pull', { order: 2 })];
+  const day = [
+    row('squat', { order: 0 }),
+    row('press', { order: 1 }),
+    row('pull', { order: 2 }),
+  ];
   const selected = buildSessionItems([day[0], day[2]], day[0].date);
   assert.equal(getUpcomingActivities(selected, 0, day)[0].id, 'pull');
   assert.equal(getUpcomingActivities(selected, 1, day).length, 0);
+});
+
+const NOW = 1_700_000_000_000;
+
+test('storage key is per user with a local fallback', () => {
+  assert.equal(workoutSessionStorageKey('u1'), 'rhythm_workout_session_v1:u1');
+  assert.equal(
+    workoutSessionStorageKey(null),
+    'rhythm_workout_session_v1:local'
+  );
+  assert.equal(workoutSessionStorageKey(), 'rhythm_workout_session_v1:local');
+  assert.equal(workoutSessionStorageKey(''), 'rhythm_workout_session_v1:local');
+});
+
+test('a new session starts at the first item with the target or 120 s rest', () => {
+  const items = buildSessionItems(records, '2026-11-07');
+  assert.equal(DEFAULT_REST_SECONDS, 120);
+  const fresh = createWorkoutSession('2026-11-07', items, 0);
+  assert.deepEqual(fresh, {
+    version: 1,
+    date: '2026-11-07',
+    items,
+    index: 0,
+    restDuration: 120,
+  });
+  assert.equal(createWorkoutSession('2026-11-07', items, -5).restDuration, 120);
+  assert.equal(createWorkoutSession('2026-11-07', items, 45).restDuration, 45);
+  assert.ok(parseWorkoutSession(JSON.stringify(fresh)));
+});
+
+test('rest: start, remaining while running, paused and past the deadline', () => {
+  const s = withRest(session(), 90, NOW);
+  assert.deepEqual(s.rest, { remaining: 90, endsAt: NOW + 90_000 });
+  assert.equal(restRemaining(s.rest, NOW), 90);
+  assert.equal(restRemaining(s.rest, NOW + 30_500), 60, 'rounds up');
+  assert.equal(restRemaining(s.rest, NOW + 90_000), 0);
+  assert.equal(restRemaining(s.rest, NOW + 200_000), 0);
+  assert.equal(restRemaining({ remaining: 42 }, NOW + 999_999), 42);
+});
+
+test('restFromTimer saves a deadline, a paused remainder, or nothing', () => {
+  assert.deepEqual(restFromTimer({ isRest: true, isRunning: true }, 30, NOW), {
+    remaining: 30,
+    endsAt: NOW + 30_000,
+  });
+  assert.deepEqual(restFromTimer({ isRest: true, isRunning: false }, 30, NOW), {
+    remaining: 30,
+  });
+  assert.equal(
+    restFromTimer({ isRest: true, isRunning: true }, 0, NOW),
+    undefined
+  );
+  assert.equal(
+    restFromTimer({ isRest: false, isRunning: true }, 30, NOW),
+    undefined
+  );
+  assert.equal(restFromTimer({ isRunning: true }, 30, NOW), undefined);
+});
+
+test('shouldAdoptRestDuration only for an edited idle countdown target', () => {
+  const s = session();
+  const idle = {
+    isRunning: false,
+    mode: 'countDown',
+    targetSeconds: 60,
+  };
+  assert.equal(shouldAdoptRestDuration(s, idle, 60), true);
+  for (const [why, sess, timer, seconds] of [
+    ['rest saved', { ...s, rest: { remaining: 10 } }, idle, 60],
+    ['running', s, { ...idle, isRunning: true }, 60],
+    ['set countdown', s, { ...idle, activityCountdown: { setId: 'x' } }, 60],
+    ['count up', s, { ...idle, mode: 'countUp' }, 60],
+    ['emom', s, { ...idle, mode: 'emom' }, 60],
+    ['no target', s, { ...idle, targetSeconds: 0 }, 0],
+    ['restored remainder', s, idle, 45],
+    ['finished countdown', s, idle, 0],
+    ['already the duration', s, { ...idle, targetSeconds: 120 }, 120],
+  ])
+    assert.equal(shouldAdoptRestDuration(sess, timer, seconds), false, why);
+});
+
+test('skipCurrentItem moves the current item to the end', () => {
+  const s = { ...session(), index: 1 };
+  const ids = s.items.map(item => item.id);
+  const skipped = skipCurrentItem(s, 2);
+  assert.deepEqual(
+    skipped.items.map(item => item.id),
+    [ids[0], ids[2], ids[3], ids[1]]
+  );
+  assert.equal(skipped.index, 1);
+  assert.deepEqual(
+    s.items.map(item => item.id),
+    ids,
+    'original session is not mutated'
+  );
+  const last = skipCurrentItem({ ...s, index: 3 }, 3);
+  assert.deepEqual(
+    last.items.map(item => item.id),
+    ids
+  );
+  assert.equal(last.index, 2);
 });

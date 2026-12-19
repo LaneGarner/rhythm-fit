@@ -14,7 +14,7 @@ import {
   RecurringConfig,
   RecurringFrequency,
   RecurringPattern,
-} from '../types/activity';
+} from '../shared/activity';
 import { usePreferences } from '../context/PreferencesContext';
 
 interface RecurringActivityModalProps {

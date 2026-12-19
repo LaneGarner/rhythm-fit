@@ -9,7 +9,7 @@ import { RootState } from '../../redux/store';
 import { buildCoachAnalytics } from '../../services/coachAnalyticsService';
 import { useTheme } from '../../theme/ThemeContext';
 import { useTabBarInset } from '../../hooks/useTabBarInset';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 
 interface Tip {
   icon: keyof typeof Ionicons.glyphMap;

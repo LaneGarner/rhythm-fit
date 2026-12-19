@@ -3,8 +3,8 @@ import {
   buildExecutionUnits,
   ExecutionSetChange,
   getExecutionOutcome,
-} from '../../utils/workoutExecution';
-import { Activity } from '../../types/activity';
+} from '../../shared/workoutExecution';
+import { Activity } from '../../shared/activity';
 import {
   benchPress,
   makeActivity,
@@ -208,5 +208,94 @@ describe('buildExecutionUnits', () => {
       false
     );
     expect(units[0].completed).toBe(true);
+  });
+});
+
+// Characterization of edge cases, pinned before the shared-helpers move (#66).
+describe('edge cases', () => {
+  it('uses only the first activity when not grouped', () => {
+    const units = buildExecutionUnits([benchPress(), ...supersetPair()], false);
+    expect(units.map(u => u.id)).toEqual(['bench-1', 'bench-2', 'bench-3']);
+    expect(units.every(u => u.entries[0].activity.id === 'bench')).toBe(true);
+    expect(units.map(u => u.entries[0].setIndex)).toEqual([0, 1, 2]);
+  });
+
+  it('keeps original order within the incomplete and completed groups', () => {
+    const units = buildExecutionUnits(
+      [withSetsDone(benchPress(), ['bench-1', 'bench-3'])],
+      false
+    );
+    expect(units.map(u => u.id)).toEqual(['bench-2', 'bench-1', 'bench-3']);
+  });
+
+  it('skips a superset member that has no sets', () => {
+    const [row] = supersetPair();
+    const units = buildExecutionUnits(
+      [row, makeActivity('empty', { sets: undefined })],
+      true
+    );
+    expect(units.map(u => u.entries.map(e => e.activity.id))).toEqual([
+      ['row'],
+      ['row'],
+      ['row'],
+    ]);
+  });
+
+  it('applies the first matching change when a set is listed twice', () => {
+    const [updated] = applyExecutionChanges(
+      [benchPress()],
+      [
+        { activityId: 'bench', setId: 'bench-1', updates: { reps: 3 } },
+        { activityId: 'bench', setId: 'bench-1', updates: { reps: 9 } },
+      ]
+    );
+    expect(updated.sets?.[0].reps).toBe(3);
+  });
+
+  it('keeps unrelated activity fields and other sets untouched', () => {
+    const original = { ...benchPress(), notes: 'keep', order: 7 };
+    const [updated] = applyExecutionChanges(
+      [original],
+      [complete('bench', 'bench-2')]
+    );
+    expect(updated).toMatchObject({
+      notes: 'keep',
+      order: 7,
+      name: 'Bench Press',
+    });
+    expect(updated.sets?.[0]).toBe(original.sets?.[0]);
+    expect(updated.sets?.[1]).not.toBe(original.sets?.[1]);
+    expect(original.sets?.[1].completed).toBe(false);
+  });
+
+  it('re-derives completion from sets when any change touches completion', () => {
+    // A flagged-complete activity with open sets becomes incomplete once a
+    // completion change is applied to any of its sets.
+    const flagged = { ...benchPress(), completed: true };
+    const [updated] = applyExecutionChanges(
+      [flagged],
+      [complete('bench', 'bench-1')]
+    );
+    expect(updated.completed).toBe(false);
+  });
+
+  it('neither rests nor finishes for an empty workout', () => {
+    expect(getExecutionOutcome([], [])).toEqual({
+      updated: [],
+      finished: false,
+      startRest: false,
+    });
+  });
+
+  it('starts rest when completing a set of one activity while another remains', () => {
+    const [row, curl] = supersetPair();
+    const outcome = getExecutionOutcome(
+      [{ ...row, sets: [makeSet('row-1')] }, curl],
+      [complete('row', 'row-1')]
+    );
+    expect(outcome.updated.map(a => [a.id, a.completed])).toEqual([
+      ['row', true],
+    ]);
+    expect(outcome).toMatchObject({ finished: false, startRest: true });
   });
 });

@@ -11,8 +11,8 @@ import {
   DEFAULT_NOTIFICATION_SETTINGS,
   DEFAULT_PREFERENCES,
   NotificationSettings,
-  WeekStartDay,
 } from '../types/preferences';
+import { WeekStartDay } from '../shared/dateUtils';
 import {
   loadFirstDayOfWeek,
   saveFirstDayOfWeek,

@@ -1,4 +1,4 @@
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 
 /** An activity built from a server row, with its edit time and tombstone. */
 export type RemoteActivity = Activity & {

@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import { addActivity, batchUpdateActivities, createSuperset } from '../redux/activitySlice';
 import { AppDispatch, store } from '../redux/store';
-import { Activity, ActivityType, SetData } from '../types/activity';
+import { Activity, ActivityType, SetData } from '../shared/activity';
 import { toTitleCase } from '../utils/storage';
 import { ParsedActivity, ParsedExercise, ParsedSetData } from './chatApi';
 

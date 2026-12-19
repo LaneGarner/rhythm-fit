@@ -5,7 +5,7 @@ import {
   getWeekStart,
   getWeekEnd,
   getWeekStartByOffset,
-} from '../utils/dateUtils';
+} from '../shared/dateUtils';
 
 export function useWeekBoundaries() {
   const { firstDayOfWeek } = usePreferences();

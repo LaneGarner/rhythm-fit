@@ -33,7 +33,7 @@ import {
 } from '../services/statsService';
 import { useTheme } from '../theme/ThemeContext';
 import { useTabBarInset } from '../hooks/useTabBarInset';
-import { isActivityComplete } from '../utils/supersetUtils';
+import { isActivityComplete } from '../shared/supersetUtils';
 
 type TimeRange = 7 | 30 | 90 | 365 | 0;
 

@@ -1,5 +1,5 @@
 import { applyCoachCalendarPatch } from '../redux/activitySlice';
-import type { Activity } from '../types/activity';
+import type { Activity } from '../shared/activity';
 import {
   buildCalendarUndo,
   calendarPatchPayload,
