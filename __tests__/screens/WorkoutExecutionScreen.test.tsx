@@ -418,9 +418,11 @@ describe('auto-completing a timed set (#67)', () => {
     testStore.dispatch(setActivities([plank({ autoAdvanceSets: true })]));
     await renderScreen({ activityId: 'plank' });
 
+    fireEvent.press(screen.getByRole('button', { name: 'Timer options' }));
     expect(
       screen.getByRole('switch', { name: 'Complete timed sets automatically' })
     ).toHaveProp('value', true);
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
     await startTimer('Plank');
     elapse(31000);
     expect(sets('plank')).toEqual([true, false, false]);

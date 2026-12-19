@@ -1,34 +1,31 @@
 import React from 'react';
-import { Animated, Platform } from 'react-native';
+import { Text } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 
+/** Bold tabular clock digits that shrink to fit their row. */
 export default function TimerDigits({
   value,
-  compact = false,
-  animatedSize,
+  size = 72,
 }: {
   value: string;
-  compact?: boolean;
-  animatedSize?: number | Animated.AnimatedInterpolation<number>;
+  size?: number;
 }) {
   const { colors } = useTheme();
   return (
-    <Animated.Text
+    <Text
       numberOfLines={1}
       adjustsFontSizeToFit
       minimumFontScale={0.5}
       style={{
-        fontSize: animatedSize ?? (compact ? 40 : 72),
-        fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-        fontWeight: '500',
+        fontSize: size,
+        fontWeight: '700',
         fontVariant: ['tabular-nums'],
         textAlign: 'center',
         flexShrink: 1,
         color: colors.text,
-        marginBottom: compact ? 0 : 16,
       }}
     >
       {value}
-    </Animated.Text>
+    </Text>
   );
 }
