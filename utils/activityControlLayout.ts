@@ -72,17 +72,22 @@ export function getExpandedTimerMetrics(
 }
 
 const FLANKED_ROW_GAPS = 24;
-const MIN_FLANKED_CLOCK_WIDTH = 150;
+// The clock box has 14 pt padding per side. 115 pt leaves 87 pt for digits.
+// Bold system tabular digits are about 0.62 em and colons 0.3 em, so
+// "1:00:00" (3.7 em) fits at about 24 pt and "10:00" (2.8 em) at about 31 pt,
+// both still larger than body text at iOS xxxLarge (23/17, about 1.353x).
+const MIN_FLANKED_CLOCK_WIDTH = 115;
 
 /**
  * Whether the flanked timer should stack the clock above its buttons:
- * at large text sizes, or when the clock would get under 150 pt.
+ * at 1.4x text and up, or when the clock would get under 115 pt. iOS
+ * xxxLarge (about 1.353x) stays one row when the width allows it.
  */
 export function shouldStackFlankedTimer(
   windowWidth: number,
   fontScale: number
 ) {
-  if (fontScale > 1.35) return true;
+  if (fontScale >= 1.4) return true;
   const { buttonWidth } = getExpandedTimerMetrics(windowWidth, 0, fontScale);
   const clockWidth =
     availableWidth(windowWidth) - buttonWidth * 2 - FLANKED_ROW_GAPS;

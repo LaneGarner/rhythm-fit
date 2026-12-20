@@ -3,6 +3,7 @@ import React from 'react';
 import { AccessibilityInfo, Modal, View } from 'react-native';
 import DurationPickerModal from '../../components/DurationPickerModal';
 import NumericWheelModal from '../../components/NumericWheelModal';
+import { expectPlainTextHeaderActions } from '../test-utils/pickerSheetHeader';
 
 // #76: Done saves and Cancel (or Android back) discards. Tapping the dimmed
 // area outside the sheet does nothing.
@@ -57,6 +58,11 @@ function renderDuration() {
 }
 
 describe('NumericWheelModal', () => {
+  it('shows Cancel and Done as plain blue text', () => {
+    renderWheel();
+    expectPlainTextHeaderActions();
+  });
+
   it('saves the changed value with Done', () => {
     const { onConfirm, onCancel } = renderWheel();
     fireEvent(screen.getByLabelText('Reps, increment 1'), 'valueChange', 12);
@@ -126,6 +132,11 @@ describe('NumericWheelModal', () => {
 });
 
 describe('DurationPickerModal', () => {
+  it('shows Cancel and Done as plain blue text', () => {
+    renderDuration();
+    expectPlainTextHeaderActions();
+  });
+
   it('saves the changed duration with Done', () => {
     const { onConfirm, onCancel } = renderDuration();
     fireEvent(screen.getByLabelText('Seconds'), 'valueChange', 45);

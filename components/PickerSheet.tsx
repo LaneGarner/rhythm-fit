@@ -36,21 +36,22 @@ export function PickerSheetHeader({
 }: PickerSheetHeaderProps) {
   const { colorScheme, colors } = useTheme();
   const isDark = colorScheme === 'dark';
+  // Plain text actions; the 44 pt target comes from size and padding, not a fill.
   const button = {
     minHeight: 44,
-    minWidth: 80,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    alignItems: 'center' as const,
+    minWidth: 44,
+    paddingVertical: 8,
     justifyContent: 'center' as const,
   };
-  const label = { fontSize: 17, fontWeight: '600' as const };
 
   return (
     <View
       className={`p-4 border-b ${isDark ? 'border-gray-700' : 'border-gray-200'}`}
     >
-      <View className="flex-row items-center" style={{ gap: 8 }}>
+      <View
+        className="flex-row justify-between items-center"
+        style={{ gap: 8 }}
+      >
         {/* Equal flex sides keep the title centred whatever the button widths. */}
         <View style={{ flex: 1, alignItems: 'flex-start' }}>
           <TouchableOpacity
@@ -58,15 +59,14 @@ export function PickerSheetHeader({
             accessibilityRole="button"
             accessibilityLabel="Cancel"
             accessibilityHint={cancelHint}
-            style={{
-              ...button,
-              // Translucent so it reads on both white and grey sheets.
-              backgroundColor: isDark
-                ? 'rgba(255, 255, 255, 0.12)'
-                : 'rgba(0, 0, 0, 0.07)',
-            }}
+            style={button}
           >
-            <Text style={{ ...label, color: colors.text }}>Cancel</Text>
+            <Text
+              className="text-lg"
+              style={{ color: colors.primary.foreground }}
+            >
+              Cancel
+            </Text>
           </TouchableOpacity>
         </View>
         <Text
@@ -84,9 +84,14 @@ export function PickerSheetHeader({
               accessibilityRole="button"
               accessibilityLabel="Done"
               accessibilityHint={doneHint}
-              style={{ ...button, backgroundColor: colors.primary.main }}
+              style={{ ...button, alignItems: 'flex-end' }}
             >
-              <Text style={{ ...label, color: '#ffffff' }}>Done</Text>
+              <Text
+                className="text-lg font-semibold"
+                style={{ color: colors.primary.foreground }}
+              >
+                Done
+              </Text>
             </TouchableOpacity>
           )}
         </View>

@@ -4,6 +4,7 @@ import { Animated, StyleSheet } from 'react-native';
 import CollapsibleTimer from '../../components/CollapsibleTimer';
 import StickyCompactTimer from '../../components/StickyCompactTimer';
 import { initialTimerState, type TimerState } from '../../shared/timerState';
+import { expectPlainTextHeaderActions } from '../test-utils/pickerSheetHeader';
 
 // The timer section is a mode pill that opens one Timer sheet (mode,
 // duration, options) above a flanked clock that docks into a 1-row bar.
@@ -154,6 +155,7 @@ describe('CollapsibleTimer mode pill and Timer sheet', () => {
     expect(durationHeader()).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
+    expectPlainTextHeaderActions();
 
     // Cancel discards and returns to the Timer view.
     fireEvent(screen.getByLabelText('Minutes'), 'valueChange', 3);
@@ -428,11 +430,15 @@ describe('StickyCompactTimer side button widths', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  // Fixed (not filled) widths also prove the row stays flanked, not stacked.
   it.each([
+    [360, 1],
     [375, 1],
     [390, 1],
     [430, 1],
     [430, 1.3],
+    [375, 1.35],
+    [390, 1.35],
   ])(
     'keeps both flanking buttons one fixed width on a %i pt screen at %fx text',
     (width, fontScale) => {
@@ -532,6 +538,18 @@ describe('StickyCompactTimer expanded', () => {
     expect(editable).toMatchObject(readOnly);
     expect(readOnly.backgroundColor).toBeUndefined();
     expect(readOnly.minHeight).toBe(56);
+  });
+
+  it('draws the clock digits in the bold system font that shrinks to fit', () => {
+    renderSticky();
+    const digits = screen.getByText('2:00');
+    const style = StyleSheet.flatten(digits.props.style);
+    expect(style.fontFamily).toBeUndefined();
+    expect(style.fontWeight).toBe('700');
+    expect(style.fontVariant).toEqual(['tabular-nums']);
+    expect(digits.props.adjustsFontSizeToFit).toBe(true);
+    expect(digits.props.minimumFontScale).toBe(0.5);
+    expect(digits.props.numberOfLines).toBe(1);
   });
 
   it('confirms the clock duration with Done', () => {

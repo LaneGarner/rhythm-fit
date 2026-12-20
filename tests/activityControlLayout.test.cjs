@@ -70,20 +70,34 @@ test('Expanded timer shrinks the clock for 7-character times', () => {
 });
 
 test('Flanked timer stays in one row on common phones at default text', () => {
-  for (const width of [375, 390, 430])
+  // 360 pt Android phones too: 360 - 32 - 80 * 2 - 24 = 144 pt of clock.
+  for (const width of [360, 375, 390, 430])
     assert.equal(shouldStackFlankedTimer(width, 1), false);
 });
 
-test('Flanked timer stacks when the clock would get too narrow', () => {
-  // 320 - 32 - 80 * 2 - 24 = 104 pt, under the 150 pt minimum.
-  assert.equal(shouldStackFlankedTimer(320, 1), true);
+// iOS xxxLarge ("extra-extra-extra-large") scales 17 pt body text to 23 pt.
+const IOS_XXX_LARGE = 23 / 17;
+
+test('Flanked timer stays in one row on 375 pt and wider phones at iOS xxxLarge', () => {
+  // Resume-sized buttons are 101 pt: 375 - 32 - 101 * 2 - 24 = 117 pt.
+  for (const fontScale of [1.35, IOS_XXX_LARGE]) {
+    for (const width of [375, 390, 430])
+      assert.equal(shouldStackFlankedTimer(width, fontScale), false);
+  }
 });
 
-test('Flanked timer stacks at large text sizes on every width', () => {
+test('Flanked timer stacks when the clock would get too narrow', () => {
+  // 320 - 32 - 80 * 2 - 24 = 104 pt, under the 115 pt minimum.
+  assert.equal(shouldStackFlankedTimer(320, 1), true);
+  // 360 - 32 - 101 * 2 - 24 = 102 pt at 1.35x and iOS xxxLarge.
+  for (const fontScale of [1.35, IOS_XXX_LARGE]) {
+    assert.equal(shouldStackFlankedTimer(360, fontScale), true);
+    assert.equal(shouldStackFlankedTimer(320, fontScale), true);
+  }
+});
+
+test('Flanked timer stacks at 1.4x text and up on every width', () => {
   for (const width of [320, 375, 390, 430]) {
-    // At 1.35x the Resume-sized buttons (101 pt) leave too little clock
-    // room below 430 pt, so smaller phones stack.
-    assert.equal(shouldStackFlankedTimer(width, 1.35), width !== 430);
     assert.equal(shouldStackFlankedTimer(width, 1.4), true);
     assert.equal(shouldStackFlankedTimer(width, 3.1), true);
   }
