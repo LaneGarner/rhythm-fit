@@ -59,7 +59,12 @@ test('start resets per-run fields and begins EMOM at round 1', () => {
 });
 
 test('switch starts the new activity unless EMOM cannot run', () => {
-  const running = timer({ activityId: 'a1', isRunning: true, startedAt: 1 });
+  const running = timer({
+    mode: 'countUp',
+    activityId: 'a1',
+    isRunning: true,
+    startedAt: 1,
+  });
   const up = t.switchedTimerState(running, 'a2', 'Press', NOW);
   assert.equal(up.activityId, 'a2');
   assert.equal(up.isRunning, true);
@@ -124,7 +129,7 @@ test('pause, reset and stop', () => {
   assert.deepEqual(t.stoppedTimerState(running), {
     ...t.initialTimerState,
     mode: 'emom',
-    targetSeconds: 0,
+    targetSeconds: 120,
     emomIntervalSeconds: 40,
     emomTotalRounds: 8,
   });
@@ -159,7 +164,10 @@ test('mode, target and EMOM setters update idle seconds and clamp input', () => 
     isRunning: true,
   });
   assert.equal(t.timerStateWithTarget(runningDown, 30).seconds, 10);
-  assert.equal(t.timerStateWithTarget(timer({ seconds: 7 }), 30).seconds, 7);
+  assert.equal(
+    t.timerStateWithTarget(timer({ mode: 'countUp', seconds: 7 }), 30).seconds,
+    7
+  );
 
   const idleEmom = timer({ mode: 'emom', seconds: 60 });
   assert.equal(t.timerStateWithEmomInterval(idleEmom, 45).seconds, 45);
@@ -285,7 +293,7 @@ test('start completion time and Live Activity', () => {
   });
   assert.equal(t.startCompletionAt(down, NOW), NOW + 30_000);
   assert.equal(t.startCompletionAt(emom, NOW), NOW + 120_000);
-  assert.equal(t.startCompletionAt(timer(), NOW), null);
+  assert.equal(t.startCompletionAt(timer({ mode: 'countUp' }), NOW), null);
   assert.equal(t.startCompletionAt({ ...down, targetSeconds: 0 }, NOW), null);
   assert.equal(t.startCompletionAt({ ...emom, emomTotalRounds: 0 }, NOW), null);
   assert.equal(
@@ -302,7 +310,7 @@ test('start completion time and Live Activity', () => {
     endsAt: NOW + 40_000,
     extra: { emomCurrentRound: 1, emomTotalRounds: 3 },
   });
-  assert.deepEqual(t.liveActivityOnStart(timer(), NOW), {
+  assert.deepEqual(t.liveActivityOnStart(timer({ mode: 'countUp' }), NOW), {
     mode: 'countUp',
     endsAt: null,
   });
@@ -338,7 +346,8 @@ test('Live Activity on pause freezes the remaining time', () => {
       extra: { emomCurrentRound: 2, emomTotalRounds: 5 },
     }
   );
-  assert.deepEqual(t.liveActivityOnPause(timer({ seconds: 99 }), NOW), {
+  const pausedUp = timer({ mode: 'countUp', seconds: 99 });
+  assert.deepEqual(t.liveActivityOnPause(pausedUp, NOW), {
     mode: 'countUp',
     endsAt: null,
     extra: { emomCurrentRound: undefined, emomTotalRounds: undefined },
@@ -361,7 +370,10 @@ test('resume: start time, notification and Live Activity', () => {
     emomCurrentRound: 2,
   });
   assert.equal(t.resumedStartedAt(emom, NOW), NOW - 45_000);
-  assert.equal(t.resumedStartedAt(timer({ seconds: 70 }), NOW), NOW - 70_000);
+  assert.equal(
+    t.resumedStartedAt(timer({ mode: 'countUp', seconds: 70 }), NOW),
+    NOW - 70_000
+  );
 
   assert.deepEqual(t.resumeNotification(down, NOW), {
     completionAt: NOW + 20_000,
@@ -379,7 +391,10 @@ test('resume: start time, notification and Live Activity', () => {
     t.resumeNotification({ ...emom, emomCurrentRound: 7 }, NOW),
     { completionAt: NOW + 15_000, kind: 'timer-completion' }
   );
-  assert.equal(t.resumeNotification(timer({ seconds: 5 }), NOW), null);
+  assert.equal(
+    t.resumeNotification(timer({ mode: 'countUp', seconds: 5 }), NOW),
+    null
+  );
 
   assert.deepEqual(t.liveActivityOnResume(down, NOW), {
     mode: 'countDown',
@@ -390,7 +405,7 @@ test('resume: start time, notification and Live Activity', () => {
     endsAt: NOW + 15_000,
     extra: { emomCurrentRound: 2, emomTotalRounds: 5 },
   });
-  assert.deepEqual(t.liveActivityOnResume(timer(), NOW), {
+  assert.deepEqual(t.liveActivityOnResume(timer({ mode: 'countUp' }), NOW), {
     mode: 'countUp',
     endsAt: null,
   });
@@ -430,7 +445,7 @@ test('external timer sync', () => {
     off
   );
 
-  const up = timer({ isRunning: true, startedAt: NOW });
+  const up = timer({ mode: 'countUp', isRunning: true, startedAt: NOW });
   assert.deepEqual(t.getExternalTimerSync(up, true), {
     deadline: null,
     countUpStartedAt: NOW,
@@ -464,12 +479,9 @@ test('formatTimerClock pads and does not cap minutes', () => {
 });
 
 test('timer heading names an activity countdown, a rest, or the mode (#77)', () => {
-  assert.deepEqual(t.TIMER_MODES, ['countUp', 'countDown', 'emom']);
-  assert.equal(t.timerHeading(timer()), 'Count Up timer');
-  assert.equal(
-    t.timerHeading(timer({ mode: 'countDown' })),
-    'Count Down timer'
-  );
+  assert.deepEqual(t.TIMER_MODES, ['countDown', 'countUp', 'emom']);
+  assert.equal(t.timerHeading(timer()), 'Count Down timer');
+  assert.equal(t.timerHeading(timer({ mode: 'countUp' })), 'Count Up timer');
   assert.equal(t.timerHeading(timer({ mode: 'emom' })), 'EMOM timer');
   const active = { activityId: 'a', mode: 'countDown' };
   assert.equal(
@@ -483,5 +495,21 @@ test('timer heading names an activity countdown, a rest, or the mode (#77)', () 
     'Activity timer'
   );
   // A stale rest flag without an owning activity falls back to the mode.
-  assert.equal(t.timerHeading(timer({ isRest: true })), 'Count Up timer');
+  assert.equal(
+    t.timerHeading(timer({ mode: 'countUp', isRest: true })),
+    'Count Up timer'
+  );
+});
+
+test('a fresh timer is a 2:00 count-down that keeps a chosen mode (#77)', () => {
+  assert.equal(t.initialTimerState.mode, 'countDown');
+  assert.equal(t.initialTimerState.targetSeconds, 120);
+  assert.equal(t.initialTimerState.emomIntervalSeconds, 60);
+  const started = t.startedTimerState(timer(), 'a', 'A', NOW);
+  assert.equal(started.seconds, 120);
+  assert.equal(t.startCompletionAt(timer(), NOW), NOW + 120_000);
+
+  const countUp = timer({ mode: 'countUp', activityId: 'a', seconds: 9 });
+  assert.equal(t.stoppedTimerState(countUp).mode, 'countUp');
+  assert.equal(t.resetTimerState(countUp).mode, 'countUp');
 });

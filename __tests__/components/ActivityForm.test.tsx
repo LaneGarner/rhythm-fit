@@ -1,4 +1,5 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
+import dayjs from 'dayjs';
 import React from 'react';
 import ActivityForm from '../../components/ActivityForm';
 import { makeActivity, makeSet } from '../fixtures/activities';
@@ -53,27 +54,56 @@ const headerButtons = () => [
 ];
 
 it.each([
-  ['reps wheel', 'Edit reps for set 1', 'Save reps and close'],
-  ['weight wheel', 'Edit weight for set 1', 'Save weight and close'],
-  ['duration picker', 'Edit time for set 1', 'Save duration and close'],
-  ['date picker', /^Date, /, 'Save select date and close'],
-])(
-  'hides the header buttons while the %s is open',
-  (_name, trigger, backdrop) => {
-    const { onPickerOpenChange } = renderForm();
-    expect(headerButtons().every(Boolean)).toBe(true);
+  ['reps wheel', 'Edit reps for set 1'],
+  ['weight wheel', 'Edit weight for set 1'],
+  ['duration picker', 'Edit time for set 1'],
+  ['date picker', /^Date, /],
+])('hides the header buttons while the %s is open', (_name, trigger) => {
+  const { onPickerOpenChange } = renderForm();
+  expect(headerButtons().every(Boolean)).toBe(true);
 
-    fireEvent.press(screen.getByRole('button', { name: trigger }));
-    // Only the sheet's own Cancel is left.
-    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
-    expect(onPickerOpenChange).toHaveBeenLastCalledWith(true);
+  fireEvent.press(screen.getByRole('button', { name: trigger }));
+  // Only the sheet's own Cancel is left.
+  expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  expect(onPickerOpenChange).toHaveBeenLastCalledWith(true);
 
-    fireEvent.press(screen.getByRole('button', { name: backdrop }));
-    expect(headerButtons().every(Boolean)).toBe(true);
-    expect(onPickerOpenChange).toHaveBeenLastCalledWith(false);
-  }
-);
+  // Tapping the dimmed backdrop neither saves nor closes the sheet.
+  fireEvent.press(
+    screen.getByTestId('picker-sheet-backdrop', {
+      includeHiddenElements: true,
+    })
+  );
+  expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
+  expect(onPickerOpenChange).toHaveBeenLastCalledWith(true);
+
+  fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+  expect(headerButtons().every(Boolean)).toBe(true);
+  expect(onPickerOpenChange).toHaveBeenLastCalledWith(false);
+});
+
+it('saves the date picked in the date sheet with Done', () => {
+  renderForm();
+  fireEvent.press(screen.getByRole('button', { name: /^Date, / }));
+  fireEvent.press(screen.getByRole('button', { name: 'Select today' }));
+  fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+  expect(
+    screen.getByRole('button', {
+      name: `Date, ${dayjs().format('dddd, MMMM D, YYYY')}`,
+    })
+  ).toBeTruthy();
+  expect(headerButtons().every(Boolean)).toBe(true);
+});
+
+it('keeps the original date when the date sheet is cancelled', () => {
+  renderForm();
+  fireEvent.press(screen.getByRole('button', { name: /^Date, / }));
+  fireEvent.press(screen.getByRole('button', { name: 'Select today' }));
+  fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+  expect(
+    screen.getByRole('button', { name: 'Date, Monday, March 2, 2026' })
+  ).toBeTruthy();
+});
 
 it('restores the header buttons when the picker is cancelled', () => {
   renderForm();

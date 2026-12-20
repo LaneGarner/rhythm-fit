@@ -9,7 +9,10 @@ const MODAL_CLOSE_DELAY_MS = 350;
  * Moves screen reader focus back to the control that opened a modal, once
  * the modal has closed. Does nothing if the control is gone.
  */
-export function returnAccessibilityFocus(ref?: RefObject<unknown>) {
+export function returnAccessibilityFocus(
+  ref?: RefObject<unknown>,
+  delayMs = MODAL_CLOSE_DELAY_MS
+) {
   if (!ref) return;
   setTimeout(() => {
     const node = ref.current;
@@ -22,5 +25,5 @@ export function returnAccessibilityFocus(ref?: RefObject<unknown>) {
       return;
     }
     if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
-  }, MODAL_CLOSE_DELAY_MS);
+  }, delayMs);
 }

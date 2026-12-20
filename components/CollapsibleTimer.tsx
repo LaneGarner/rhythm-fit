@@ -1,10 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useRef, useState } from 'react';
-import DurationPickerModal from './DurationPickerModal';
+import React, { useRef, useState } from 'react';
 import { TimerModeMenu } from './TimerModeMenu';
 import {
   Keyboard,
-  Platform,
   Text,
   TextInput,
   TouchableOpacity,
@@ -12,7 +10,7 @@ import {
 } from 'react-native';
 import { useTimer } from '../context/TimerContext';
 import { useTheme } from '../theme/ThemeContext';
-import { TIMER_MODE_LABELS } from '../shared/timerState';
+import { TIMER_MODE_LABELS, type TimerMode } from '../shared/timerState';
 
 interface TimerToggle {
   enabled: boolean;
@@ -25,9 +23,12 @@ interface CollapsibleTimerProps {
   autoAdvanceToggle?: TimerToggle;
 }
 
-// Opens the duration picker if the sheet's onDismiss never fires
-// (Android, web, tests). iOS normally fires onDismiss well before this.
-const DURATION_HANDOFF_FALLBACK_MS = Platform.OS === 'ios' ? 900 : 350;
+// Same height in every mode, so switching modes doesn't move the sheet.
+const DURATION_NOTES: Record<TimerMode, string> = {
+  countDown: 'Counts down from this time',
+  countUp: 'Not used in Count Up',
+  emom: 'Length of each round',
+};
 
 export default function CollapsibleTimer({
   activityId,
@@ -43,17 +44,14 @@ export default function CollapsibleTimer({
     setEmomRounds,
   } = useTimer();
   const hasTimer = timer.activityId !== null;
-  const [editingDuration, setEditingDuration] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const modeButtonRef = useRef<View>(null);
-  const pendingDurationRef = useRef(false);
-  const handoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isEmom = timer.mode === 'emom';
   const duration = isEmom ? timer.emomIntervalSeconds : timer.targetSeconds;
-  const showDuration =
-    !(hasTimer && timer.isRest) &&
-    (isEmom ||
-      (timer.mode === 'countDown' && !(hasTimer && timer.activityCountdown)));
+  const showDuration = !(
+    hasTimer &&
+    (timer.isRest || (timer.mode === 'countDown' && timer.activityCountdown))
+  );
   const emomActive = isEmom && hasTimer && timer.emomCurrentRound > 0;
   const lockedLabel =
     hasTimer && timer.isRest
@@ -83,33 +81,10 @@ export default function CollapsibleTimer({
     fontWeight: '600' as const,
   };
 
-  useEffect(
-    () => () => {
-      if (handoffTimerRef.current) clearTimeout(handoffTimerRef.current);
-    },
-    []
-  );
-
-  // Two visible Modals freeze iOS, so the picker opens only after the
-  // sheet has closed. Whichever of onDismiss or the fallback comes first
-  // opens it, once.
-  const openPendingDuration = () => {
-    if (handoffTimerRef.current) {
-      clearTimeout(handoffTimerRef.current);
-      handoffTimerRef.current = null;
-    }
-    if (!pendingDurationRef.current) return;
-    pendingDurationRef.current = false;
-    setEditingDuration(true);
-  };
-  const requestDurationEdit = () => {
-    pendingDurationRef.current = true;
-    setMenuOpen(false);
-    if (handoffTimerRef.current) clearTimeout(handoffTimerRef.current);
-    handoffTimerRef.current = setTimeout(
-      openPendingDuration,
-      DURATION_HANDOFF_FALLBACK_MS
-    );
+  const changeDuration = (seconds: number | undefined) => {
+    if (timer.isRunning) return;
+    if (isEmom) setEmomInterval(seconds ?? 1);
+    else setTargetSeconds(seconds ?? 0);
   };
 
   return (
@@ -152,18 +127,32 @@ export default function CollapsibleTimer({
           <TouchableOpacity
             ref={modeButtonRef}
             onPress={() => setMenuOpen(true)}
+            disabled={timer.isRunning}
             accessibilityRole="button"
             accessibilityLabel="Timer options"
             accessibilityValue={{ text: TIMER_MODE_LABELS[timer.mode] }}
-            accessibilityHint="Shows the timer mode, duration, and options"
+            accessibilityState={{ disabled: timer.isRunning }}
+            accessibilityHint={
+              timer.isRunning
+                ? 'Pause the timer to change timer options'
+                : 'Shows the timer mode, duration, and options'
+            }
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             style={pillStyle}
           >
-            <Text style={pillText}>{TIMER_MODE_LABELS[timer.mode]}</Text>
+            <Text
+              style={
+                timer.isRunning
+                  ? { ...pillText, color: colors.textSecondary }
+                  : pillText
+              }
+            >
+              {TIMER_MODE_LABELS[timer.mode]}
+            </Text>
             <Ionicons
-              name="chevron-down"
+              name={timer.isRunning ? 'lock-closed' : 'chevron-down'}
               size={14}
-              color={colors.text}
+              color={timer.isRunning ? colors.textSecondary : colors.text}
               accessibilityElementsHidden
               importantForAccessibility="no"
             />
@@ -206,29 +195,15 @@ export default function CollapsibleTimer({
         disabled={timer.isRunning}
         onSelect={setTimerMode}
         onClose={() => setMenuOpen(false)}
-        onDismiss={openPendingDuration}
         returnFocusRef={modeButtonRef}
         durationSeconds={showDuration ? duration : undefined}
-        onEditDuration={requestDurationEdit}
+        durationNote={DURATION_NOTES[timer.mode]}
+        durationUnavailable={timer.mode === 'countUp'}
+        durationMaxMinutes={99}
+        onChangeDuration={changeDuration}
         restToggle={restToggle}
         autoAdvanceToggle={autoAdvanceToggle}
       />
-      {editingDuration && (
-        <DurationPickerModal
-          visible
-          value={Math.min(duration, 99 * 60 + 59)}
-          maxMinutes={99}
-          returnFocusRef={modeButtonRef}
-          onCancel={() => setEditingDuration(false)}
-          onConfirm={seconds => {
-            if (!timer.isRunning) {
-              if (isEmom) setEmomInterval(seconds ?? 1);
-              else setTargetSeconds(seconds ?? 0);
-            }
-            setEditingDuration(false);
-          }}
-        />
-      )}
     </View>
   );
 }

@@ -6,7 +6,7 @@ import { returnAccessibilityFocus } from '../utils/accessibilityFocus';
 interface PickerSheetProps {
   visible: boolean;
   title: string;
-  /** Saves the current selection. Called when the backdrop is tapped. */
+  /** Saves the current selection. Called by Done. */
   onSave: () => void;
   /** Discards changes. Called by Cancel and the Android back button. */
   onCancel: () => void;
@@ -15,9 +15,90 @@ interface PickerSheetProps {
   children: React.ReactNode;
 }
 
+interface PickerSheetHeaderProps {
+  title: string;
+  onCancel: () => void;
+  cancelHint?: string;
+  /** Renders Done on the right when set; otherwise a spacer. */
+  onDone?: () => void;
+  doneHint?: string;
+  titleRef?: RefObject<Text | null>;
+}
+
+/** Cancel, title, and optional Done row shared by picker sheets. */
+export function PickerSheetHeader({
+  title,
+  onCancel,
+  cancelHint = 'Discards changes and closes',
+  onDone,
+  doneHint = 'Saves the selection and closes',
+  titleRef,
+}: PickerSheetHeaderProps) {
+  const { colorScheme, colors } = useTheme();
+  const isDark = colorScheme === 'dark';
+  const button = {
+    minHeight: 44,
+    minWidth: 80,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  };
+  const label = { fontSize: 17, fontWeight: '600' as const };
+
+  return (
+    <View
+      className={`p-4 border-b ${isDark ? 'border-gray-700' : 'border-gray-200'}`}
+    >
+      <View className="flex-row items-center" style={{ gap: 8 }}>
+        {/* Equal flex sides keep the title centred whatever the button widths. */}
+        <View style={{ flex: 1, alignItems: 'flex-start' }}>
+          <TouchableOpacity
+            onPress={onCancel}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel"
+            accessibilityHint={cancelHint}
+            style={{
+              ...button,
+              // Translucent so it reads on both white and grey sheets.
+              backgroundColor: isDark
+                ? 'rgba(255, 255, 255, 0.12)'
+                : 'rgba(0, 0, 0, 0.07)',
+            }}
+          >
+            <Text style={{ ...label, color: colors.text }}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+        <Text
+          ref={titleRef}
+          accessibilityRole="header"
+          className={`text-xl font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}
+          style={{ flexShrink: 1, textAlign: 'center' }}
+        >
+          {title}
+        </Text>
+        <View style={{ flex: 1, alignItems: 'flex-end' }}>
+          {onDone && (
+            <TouchableOpacity
+              onPress={onDone}
+              accessibilityRole="button"
+              accessibilityLabel="Done"
+              accessibilityHint={doneHint}
+              style={{ ...button, backgroundColor: colors.primary.main }}
+            >
+              <Text style={{ ...label, color: '#ffffff' }}>Done</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 /**
- * Bottom sheet for wheel pickers. Tapping outside the sheet saves and
- * closes; Cancel is the one explicit way to discard.
+ * Bottom sheet for wheel pickers. Done saves and closes; Cancel and the
+ * Android back button discard. The dimmed backdrop ignores taps, so a stray
+ * touch never saves or loses a selection.
  */
 export default function PickerSheet({
   visible,
@@ -48,13 +129,11 @@ export default function PickerSheet({
       onRequestClose={cancel}
     >
       <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-        <TouchableOpacity
+        <View
+          testID="picker-sheet-backdrop"
           style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }}
-          activeOpacity={1}
-          onPress={save}
-          accessibilityRole="button"
-          accessibilityLabel={`Save ${title.toLowerCase()} and close`}
-          accessibilityHint="Keeps the selected value. Use Cancel to discard changes."
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
         />
         <View
           className="rounded-t-3xl"
@@ -64,38 +143,7 @@ export default function PickerSheet({
             paddingTop: 8,
           }}
         >
-          <View
-            className={`p-4 border-b ${isDark ? 'border-gray-700' : 'border-gray-200'}`}
-          >
-            <View className="flex-row justify-between items-center">
-              <TouchableOpacity
-                onPress={cancel}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel"
-                accessibilityHint="Discards changes and closes"
-                style={{
-                  minHeight: 44,
-                  minWidth: 64,
-                  justifyContent: 'center',
-                }}
-              >
-                <Text
-                  className="text-lg"
-                  style={{ color: colors.primary.foreground }}
-                >
-                  Cancel
-                </Text>
-              </TouchableOpacity>
-              <Text
-                accessibilityRole="header"
-                className={`text-xl font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}
-              >
-                {title}
-              </Text>
-              {/* Balances Cancel so the title stays centred. */}
-              <View style={{ minWidth: 64 }} />
-            </View>
-          </View>
+          <PickerSheetHeader title={title} onCancel={cancel} onDone={save} />
           {children}
         </View>
       </View>

@@ -13,6 +13,7 @@ import { useTimer } from '../context/TimerContext';
 import { useTheme } from '../theme/ThemeContext';
 import {
   getExpandedTimerMetrics,
+  getTimerSideButtonWidth,
   shouldStackFlankedTimer,
   shouldStackTimerActions,
 } from '../utils/activityControlLayout';
@@ -88,7 +89,8 @@ export default function StickyCompactTimer({
   );
   const { clockFontSize, buttonWidth, buttonHeight } = getExpandedTimerMetrics(
     width,
-    displayTime.length
+    displayTime.length,
+    fontScale
   );
 
   const dockAt = Math.max(1, threshold ?? 1);
@@ -158,6 +160,7 @@ export default function StickyCompactTimer({
       primaryButton: (
         <TouchableOpacity
           key="primary"
+          testID="timer-primary-button"
           onPress={primary.onPress}
           style={{ ...base, borderColor: primary.color }}
           accessibilityRole="button"
@@ -176,6 +179,7 @@ export default function StickyCompactTimer({
       resetButton: (
         <TouchableOpacity
           key="reset"
+          testID="timer-reset-button"
           onPress={onSkipRest ?? resetTimer}
           disabled={!hasTimer}
           style={{ ...base, borderColor: resetColor }}
@@ -227,11 +231,15 @@ export default function StickyCompactTimer({
         : hasTimer && timer.activityCountdown
           ? { text: 'Set', a11y: 'Activity timer' }
           : null;
+    // Fixed, label-independent width so Start/Pause/Resume never resize;
+    // stacked buttons stretch full width instead.
     const { primaryButton, resetButton } = renderButtons(
       {
         minHeight: 44,
-        minWidth: 72,
-        paddingHorizontal: 12,
+        ...(stackActions
+          ? {}
+          : { width: getTimerSideButtonWidth(fontScale, 76) }),
+        paddingHorizontal: 8,
         borderRadius: 10,
       },
       false
@@ -296,8 +304,9 @@ export default function StickyCompactTimer({
     );
   }
 
+  // Same box whether pressable or not, so the digits never shift; no fill,
+  // so they sit on the timer area's own background.
   const clockContainer = {
-    borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 4,
     minHeight: 56,
@@ -312,27 +321,21 @@ export default function StickyCompactTimer({
       accessibilityRole="button"
       accessibilityLabel={`Edit timer duration, ${displayTime}`}
       accessibilityHint="Double tap to edit duration"
-      style={{
-        ...clockContainer,
-        backgroundColor:
-          colorScheme === 'dark'
-            ? 'rgba(255, 255, 255, 0.06)'
-            : 'rgba(0, 0, 0, 0.05)',
-      }}
+      testID="timer-clock"
+      style={clockContainer}
     >
       <TimerDigits value={displayTime} size={clockFontSize} />
     </TouchableOpacity>
   ) : (
-    <View
-      ref={clockRef}
-      style={{ ...clockContainer, backgroundColor: 'transparent' }}
-    >
+    <View ref={clockRef} testID="timer-clock" style={clockContainer}>
       <TimerDigits value={displayTime} size={clockFontSize} />
     </View>
   );
 
+  // Both sides share one fixed width (not minWidth) so a wider label such as
+  // "Resume" can't grow a button and push the clock off centre.
   const flankedSize = {
-    minWidth: buttonWidth,
+    width: buttonWidth,
     paddingHorizontal: 8,
     minHeight: buttonHeight,
     borderRadius: 14,

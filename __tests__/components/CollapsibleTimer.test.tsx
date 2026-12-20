@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { Animated } from 'react-native';
+import { Animated, StyleSheet } from 'react-native';
 import CollapsibleTimer from '../../components/CollapsibleTimer';
 import StickyCompactTimer from '../../components/StickyCompactTimer';
 import { initialTimerState, type TimerState } from '../../shared/timerState';
@@ -40,19 +40,46 @@ afterEach(() => {
 
 const modePill = () => screen.getByRole('button', { name: 'Timer options' });
 const menuItem = (name: string) => screen.getByRole('menuitem', { name });
-const setDuration = () => screen.getByRole('button', { name: 'Set duration' });
+const setDuration = () => screen.getByRole('button', { name: /^Set duration/ });
 const openSheet = () => fireEvent.press(modePill());
+const timerHeader = () => screen.queryByRole('header', { name: 'Timer' });
+const durationHeader = () => screen.queryByRole('header', { name: 'Duration' });
 
 describe('CollapsibleTimer mode pill and Timer sheet', () => {
-  it('shows the current mode on the pill and opens the Timer sheet', () => {
+  it('defaults to Count Down and opens the Timer sheet', () => {
     render(<CollapsibleTimer activityId="a" />);
-    expect(modePill().props.accessibilityValue).toEqual({ text: 'Count Up' });
-    expect(screen.queryByRole('header', { name: 'Timer' })).toBeNull();
+    expect(modePill().props.accessibilityValue).toEqual({
+      text: 'Count Down',
+    });
+    expect(timerHeader()).toBeNull();
     openSheet();
-    expect(screen.getByRole('header', { name: 'Timer' })).toBeTruthy();
-    expect(menuItem('Count Up timer')).toBeSelected();
+    expect(timerHeader()).toBeTruthy();
+    expect(menuItem('Count Down timer')).toBeSelected();
+    expect(screen.getByText('2:00')).toBeTruthy();
     fireEvent.press(screen.getByRole('button', { name: 'Done' }));
-    expect(screen.queryByRole('header', { name: 'Timer' })).toBeNull();
+    expect(timerHeader()).toBeNull();
+  });
+
+  it('lists Count Down, Count Up, then EMOM', () => {
+    render(<CollapsibleTimer activityId="a" />);
+    openSheet();
+    expect(
+      screen.getAllByRole('menuitem').map(item => item.props.accessibilityLabel)
+    ).toEqual(['Count Down timer', 'Count Up timer', 'EMOM timer']);
+  });
+
+  it('uses sentence-case section titles', () => {
+    render(
+      <CollapsibleTimer
+        activityId="a"
+        restToggle={{ enabled: false, onToggle: jest.fn() }}
+      />
+    );
+    openSheet();
+    for (const title of ['Mode', 'Duration', 'Options'])
+      expect(screen.getByText(title)).toBeTruthy();
+    for (const title of ['MODE', 'DURATION', 'OPTIONS'])
+      expect(screen.queryByText(title)).toBeNull();
   });
 
   it('switches modes from the sheet', () => {
@@ -65,10 +92,48 @@ describe('CollapsibleTimer mode pill and Timer sheet', () => {
     expect(mockActions.setTimerMode).toHaveBeenCalledWith('emom');
   });
 
-  it('locks the modes while the timer runs', () => {
+  it('disables the pill while the timer runs and does not open the sheet', () => {
     mockTimer = { ...mockTimer, activityId: 'a', isRunning: true };
     render(<CollapsibleTimer activityId="a" />);
+    expect(modePill()).toBeDisabled();
+    expect(modePill().props.accessibilityValue).toEqual({
+      text: 'Count Down',
+    });
     openSheet();
+    expect(timerHeader()).toBeNull();
+  });
+
+  it('keeps the pill enabled when idle or paused', () => {
+    const { rerender } = render(<CollapsibleTimer activityId="a" />);
+    expect(modePill()).toBeEnabled();
+    openSheet();
+    expect(timerHeader()).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+
+    mockTimer = {
+      ...mockTimer,
+      activityId: 'a',
+      isRunning: false,
+      seconds: 30,
+    };
+    rerender(<CollapsibleTimer activityId="a" />);
+    expect(modePill()).toBeEnabled();
+    openSheet();
+    expect(timerHeader()).toBeTruthy();
+  });
+
+  it('keeps an open sheet open but locks the modes once the timer runs', () => {
+    mockTimer = {
+      ...mockTimer,
+      activityId: 'a',
+      isRunning: false,
+      seconds: 30,
+    };
+    const { rerender } = render(<CollapsibleTimer activityId="a" />);
+    openSheet();
+    mockTimer = { ...mockTimer, isRunning: true };
+    rerender(<CollapsibleTimer activityId="a" />);
+    expect(timerHeader()).toBeTruthy();
     expect(
       screen.getByText('Pause the timer to change the mode.')
     ).toBeTruthy();
@@ -78,17 +143,71 @@ describe('CollapsibleTimer mode pill and Timer sheet', () => {
     expect(mockActions.setTimerMode).not.toHaveBeenCalled();
   });
 
-  it('opens the duration picker only after the sheet closes', () => {
+  it('swaps the sheet to the duration picker without a second modal', () => {
     mockTimer = { ...mockTimer, mode: 'countDown', targetSeconds: 90 };
     render(<CollapsibleTimer activityId="a" />);
     openSheet();
     expect(screen.getByText('1:30')).toBeTruthy();
     fireEvent.press(setDuration());
-    // Never two modals at once: the sheet closes first.
-    expect(screen.queryByRole('header', { name: 'Timer' })).toBeNull();
-    expect(screen.queryByText('Duration')).toBeNull();
-    act(() => jest.runOnlyPendingTimers());
-    expect(screen.getByText('Duration')).toBeTruthy();
+    // Immediately, with no timer-driven handoff between two modals.
+    expect(timerHeader()).toBeNull();
+    expect(durationHeader()).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
+
+    // Cancel discards and returns to the Timer view.
+    fireEvent(screen.getByLabelText('Minutes'), 'valueChange', 3);
+    fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mockActions.setTargetSeconds).not.toHaveBeenCalled();
+    expect(timerHeader()).toBeTruthy();
+    expect(durationHeader()).toBeNull();
+
+    // Done saves and returns to the Timer view.
+    fireEvent.press(setDuration());
+    fireEvent(screen.getByLabelText('Minutes'), 'valueChange', 3);
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    expect(mockActions.setTargetSeconds).toHaveBeenCalledWith(210);
+    expect(timerHeader()).toBeTruthy();
+  });
+
+  it('ignores backdrop taps in the duration view', () => {
+    mockTimer = { ...mockTimer, mode: 'countDown', targetSeconds: 90 };
+    render(<CollapsibleTimer activityId="a" />);
+    openSheet();
+    fireEvent.press(setDuration());
+    fireEvent.press(screen.getByRole('button', { name: 'Clear duration' }));
+    // The sheet is accessibilityViewIsModal, which hides its backdrop.
+    const backdrop = screen.getByTestId('timer-sheet-backdrop', {
+      includeHiddenElements: true,
+    });
+    expect(backdrop.props.importantForAccessibility).toBe(
+      'no-hide-descendants'
+    );
+    fireEvent.press(backdrop);
+    expect(mockActions.setTargetSeconds).not.toHaveBeenCalled();
+    expect(durationHeader()).toBeTruthy();
+    expect(
+      screen.queryByLabelText('Save duration and close', {
+        includeHiddenElements: true,
+      })
+    ).toBeNull();
+  });
+
+  it('closes without saving when the backdrop is tapped in the Timer view', () => {
+    mockTimer = { ...mockTimer, mode: 'countDown', targetSeconds: 90 };
+    render(<CollapsibleTimer activityId="a" />);
+    openSheet();
+    fireEvent.press(
+      screen.getByTestId('timer-sheet-backdrop', {
+        includeHiddenElements: true,
+      })
+    );
+    expect(timerHeader()).toBeNull();
+    expect(mockActions.setTargetSeconds).not.toHaveBeenCalled();
+
+    // Reopening starts on the Timer view.
+    openSheet();
+    expect(timerHeader()).toBeTruthy();
   });
 
   it('offers Set duration for EMOM and saves the interval', () => {
@@ -96,15 +215,23 @@ describe('CollapsibleTimer mode pill and Timer sheet', () => {
     render(<CollapsibleTimer activityId="a" />);
     openSheet();
     fireEvent.press(setDuration());
-    act(() => jest.runOnlyPendingTimers());
-    fireEvent.press(screen.getByRole('button', { name: /^Save/ }));
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
     expect(mockActions.setEmomInterval).toHaveBeenCalledWith(60);
   });
 
-  it('hides Set duration for Count Up and an active set countdown', () => {
+  it('shows a disabled Set duration in Count Up and hides it for a set countdown', () => {
+    mockTimer = { ...mockTimer, mode: 'countUp', targetSeconds: 120 };
     const { unmount } = render(<CollapsibleTimer activityId="a" />);
     openSheet();
-    expect(screen.queryByRole('button', { name: 'Set duration' })).toBeNull();
+    const row = screen.getByRole('button', {
+      name: 'Set duration, Not used in Count Up',
+    });
+    expect(row).toBeDisabled();
+    expect(screen.getByText('Not used in Count Up')).toBeTruthy();
+    expect(screen.getByText('2:00')).toBeTruthy();
+    fireEvent.press(row);
+    expect(durationHeader()).toBeNull();
+    expect(timerHeader()).toBeTruthy();
     unmount();
 
     mockTimer = {
@@ -116,13 +243,13 @@ describe('CollapsibleTimer mode pill and Timer sheet', () => {
     render(<CollapsibleTimer activityId="a" />);
     // An active set countdown locks the pill, so the sheet can't open.
     expect(screen.queryByRole('button', { name: 'Timer options' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Set duration' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Set duration/ })).toBeNull();
   });
 
   it('shows option switches only when passed and toggles them', () => {
     const { unmount } = render(<CollapsibleTimer activityId="a" />);
     openSheet();
-    expect(screen.queryByText('OPTIONS')).toBeNull();
+    expect(screen.queryByText('Options')).toBeNull();
     expect(screen.queryByLabelText('Auto rest countdown')).toBeNull();
     unmount();
 
@@ -138,7 +265,7 @@ describe('CollapsibleTimer mode pill and Timer sheet', () => {
     // The toggles live in the sheet, not inline.
     expect(screen.queryByLabelText('Auto rest countdown')).toBeNull();
     openSheet();
-    expect(screen.getByText('OPTIONS')).toBeTruthy();
+    expect(screen.getByText('Options')).toBeTruthy();
     fireEvent(
       screen.getByLabelText('Auto rest countdown'),
       'valueChange',
@@ -244,6 +371,100 @@ const renderSticky = (
   return scrollY;
 };
 
+const editableClock = () =>
+  screen.queryByRole('button', { name: /^Edit timer duration/ });
+
+describe('StickyCompactTimer side button widths', () => {
+  const states: [string, Partial<TimerState>, boolean][] = [
+    ['Start', {}, false],
+    [
+      'Pause',
+      { activityId: 'a', isRunning: true, seconds: 30, targetSeconds: 60 },
+      false,
+    ],
+    [
+      'Resume',
+      { activityId: 'a', isRunning: false, seconds: 30, targetSeconds: 60 },
+      false,
+    ],
+    [
+      'Skip + Pause',
+      {
+        activityId: 'a',
+        isRunning: true,
+        isRest: true,
+        seconds: 30,
+        targetSeconds: 60,
+      },
+      true,
+    ],
+  ];
+
+  const mockWindow = (width: number, fontScale: number) =>
+    jest
+      .spyOn(jest.requireActual('react-native'), 'useWindowDimensions')
+      .mockReturnValue({ width, height: 800, scale: 3, fontScale });
+
+  const sideWidths = (docked: boolean) => {
+    const widths: { label: string; primary: unknown; reset: unknown }[] = [];
+    for (const [label, timer, skip] of states) {
+      mockTimer = { ...initialTimerState, mode: 'countDown', ...timer };
+      const scrollY = renderSticky(skip ? { onSkipRest: jest.fn() } : {});
+      if (docked) act(() => scrollY.setValue(250));
+      expect(
+        screen.getByText(label.includes('Pause') ? 'Pause' : label)
+      ).toBeTruthy();
+      const style = (id: string) =>
+        StyleSheet.flatten(screen.getByTestId(id).props.style);
+      const primary = style('timer-primary-button');
+      const reset = style('timer-reset-button');
+      expect(primary.minWidth).toBeUndefined();
+      expect(reset.minWidth).toBeUndefined();
+      widths.push({ label, primary: primary.width, reset: reset.width });
+      screen.unmount();
+    }
+    return widths;
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    [375, 1],
+    [390, 1],
+    [430, 1],
+    [430, 1.3],
+  ])(
+    'keeps both flanking buttons one fixed width on a %i pt screen at %fx text',
+    (width, fontScale) => {
+      mockWindow(width, fontScale);
+      const widths = sideWidths(false);
+      const expected = widths[0].primary;
+      expect(typeof expected).toBe('number');
+      // Fits "Resume" (about 58 pt of 15 pt text) plus padding and border.
+      expect(expected as number).toBeGreaterThanOrEqual(
+        Math.ceil(58 * fontScale + 19)
+      );
+      for (const w of widths) {
+        expect(w).toEqual({
+          label: w.label,
+          primary: expected,
+          reset: expected,
+        });
+      }
+    }
+  );
+
+  it('keeps the docked bar buttons one fixed width in every state', () => {
+    mockWindow(390, 1);
+    const widths = sideWidths(true);
+    const expected = widths[0].primary;
+    expect(expected as number).toBeGreaterThanOrEqual(77);
+    for (const w of widths) {
+      expect(w).toEqual({ label: w.label, primary: expected, reset: expected });
+    }
+  });
+});
+
 describe('StickyCompactTimer expanded', () => {
   it('flanks the clock with Reset and Start', () => {
     renderSticky();
@@ -276,6 +497,54 @@ describe('StickyCompactTimer expanded', () => {
     expect(mockActions.resumeTimer).toHaveBeenCalled();
   });
 
+  it('shows a fresh Count Down at 2:00 on the plain background', () => {
+    renderSticky();
+    const clock = screen.getByRole('button', {
+      name: 'Edit timer duration, 2:00',
+    });
+    expect(StyleSheet.flatten(clock.props.style).backgroundColor).toBe(
+      undefined
+    );
+    fireEvent.press(clock);
+    expect(screen.getByRole('header', { name: 'Duration' })).toBeTruthy();
+    // The digits open the picker, not the Timer sheet.
+    expect(screen.queryByRole('header', { name: 'Timer' })).toBeNull();
+  });
+
+  it('keeps the same unfilled clock box when the clock is read-only', () => {
+    renderSticky();
+    const editable = StyleSheet.flatten(editableClock()!.props.style);
+    screen.unmount();
+
+    mockTimer = {
+      ...mockTimer,
+      activityId: 'a',
+      isRunning: true,
+      seconds: 100,
+    };
+    renderSticky();
+    expect(editableClock()).toBeNull();
+    expect(screen.getByText('1:40')).toBeTruthy();
+    const readOnly = StyleSheet.flatten(
+      screen.getByTestId('timer-clock').props.style
+    );
+    // TouchableOpacity adds only its press opacity on top of the shared box.
+    expect(editable).toMatchObject(readOnly);
+    expect(readOnly.backgroundColor).toBeUndefined();
+    expect(readOnly.minHeight).toBe(56);
+  });
+
+  it('confirms the clock duration with Done', () => {
+    renderSticky();
+    fireEvent.press(
+      screen.getByRole('button', { name: 'Edit timer duration, 2:00' })
+    );
+    fireEvent(screen.getByLabelText('Minutes'), 'valueChange', 1);
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    expect(mockActions.setTargetSeconds).toHaveBeenCalledWith(60);
+    expect(screen.queryByRole('header', { name: 'Duration' })).toBeNull();
+  });
+
   it('opens the duration picker from the idle Count Down clock', () => {
     mockTimer = { ...mockTimer, mode: 'countDown', targetSeconds: 90 };
     renderSticky();
@@ -283,7 +552,7 @@ describe('StickyCompactTimer expanded', () => {
       screen.getByRole('button', { name: 'Edit timer duration, 1:30' })
     );
     expect(screen.getByText('Duration')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: /^Save/ }));
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
     expect(mockActions.setTargetSeconds).toHaveBeenCalledWith(90);
   });
 
@@ -299,6 +568,7 @@ describe('StickyCompactTimer expanded', () => {
   it('keeps the clock read-only while running or in Count Up', () => {
     const editable = () =>
       screen.queryByRole('button', { name: /^Edit timer duration/ });
+    mockTimer = { ...mockTimer, mode: 'countUp' };
     renderSticky();
     expect(editable()).toBeNull();
     screen.unmount();

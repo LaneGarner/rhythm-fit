@@ -33,11 +33,13 @@ export interface LiveActivityView {
 export const initialTimerState: TimerState = {
   activityId: null,
   activityName: '',
+  // Stays 0 so a fresh timer never looks like an edited countdown, which
+  // would overwrite a restored session's rest (shouldAdoptRestDuration).
   seconds: 0,
   isRunning: false,
   startedAt: null,
-  mode: 'countUp',
-  targetSeconds: 0,
+  mode: 'countDown',
+  targetSeconds: 120,
   emomIntervalSeconds: 60,
   emomTotalRounds: 5,
   emomCurrentRound: 0,
@@ -45,8 +47,8 @@ export const initialTimerState: TimerState = {
 
 /** Timer modes in the order the mode menu lists them. */
 export const TIMER_MODES: readonly TimerMode[] = [
-  'countUp',
   'countDown',
+  'countUp',
   'emom',
 ];
 

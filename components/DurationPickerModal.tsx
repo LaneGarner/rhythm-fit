@@ -14,56 +14,72 @@ interface DurationPickerModalProps {
   returnFocusRef?: RefObject<unknown>;
 }
 
-export default function DurationPickerModal({
-  visible,
-  value,
-  onConfirm,
-  onCancel,
-  maxMinutes = 60,
-  returnFocusRef,
-}: DurationPickerModalProps) {
-  const { colorScheme, colors } = useTheme();
-  const isDark = colorScheme === 'dark';
+export interface DurationDraft {
+  minutes: number;
+  seconds: number;
+  setMinutes: (minutes: number) => void;
+  setSeconds: (seconds: number) => void;
+  /** Selected total in seconds; 0:00 is undefined. */
+  selection: () => number | undefined;
+}
 
-  const [tempMinutes, setTempMinutes] = useState(0);
-  const [tempSeconds, setTempSeconds] = useState(0);
+/** Wheel selection that resets to `value` whenever `active` turns on. */
+export function useDurationDraft(
+  value: number | undefined,
+  active: boolean
+): DurationDraft {
+  const [minutes, setMinutes] = useState(0);
+  const [seconds, setSeconds] = useState(0);
 
   useEffect(() => {
-    if (visible) {
+    if (active) {
       const totalSeconds = value ?? 0;
-      setTempMinutes(Math.floor(totalSeconds / 60));
-      setTempSeconds(totalSeconds % 60);
+      setMinutes(Math.floor(totalSeconds / 60));
+      setSeconds(totalSeconds % 60);
     }
-  }, [visible, value]);
+  }, [active, value]);
 
-  const handleSave = () => {
-    const totalSeconds = tempMinutes * 60 + tempSeconds;
-    onConfirm(totalSeconds > 0 ? totalSeconds : undefined);
+  return {
+    minutes,
+    seconds,
+    setMinutes,
+    setSeconds,
+    selection: () => {
+      const totalSeconds = minutes * 60 + seconds;
+      return totalSeconds > 0 ? totalSeconds : undefined;
+    },
   };
+}
+
+/** Selected time, Clear, and the minute and second wheels. */
+export function DurationPickerBody({
+  draft,
+  maxMinutes = 60,
+}: {
+  draft: DurationDraft;
+  maxMinutes?: number;
+}) {
+  const { colorScheme, colors } = useTheme();
+  const isDark = colorScheme === 'dark';
+  const { minutes, seconds, setMinutes, setSeconds } = draft;
 
   const handleClear = () => {
-    setTempMinutes(0);
-    setTempSeconds(0);
+    setMinutes(0);
+    setSeconds(0);
   };
 
   const formatDisplay = () => {
-    if (tempMinutes === 0 && tempSeconds === 0) {
+    if (minutes === 0 && seconds === 0) {
       return '0:00';
     }
-    return `${tempMinutes}:${tempSeconds.toString().padStart(2, '0')}`;
+    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
   };
 
   const minuteItems = Array.from({ length: maxMinutes + 1 }, (_, i) => i);
   const secondItems = Array.from({ length: 60 }, (_, i) => i);
 
   return (
-    <PickerSheet
-      visible={visible}
-      title="Duration"
-      onSave={handleSave}
-      onCancel={onCancel}
-      returnFocusRef={returnFocusRef}
-    >
+    <>
       {/* Selected Time Display + Clear Button */}
       <View
         className={`flex-row items-center justify-between p-4 border-b ${isDark ? 'border-gray-700' : 'border-gray-200'}`}
@@ -116,8 +132,8 @@ export default function DurationPickerModal({
           </Text>
           <Picker
             accessibilityLabel="Minutes"
-            selectedValue={tempMinutes}
-            onValueChange={setTempMinutes}
+            selectedValue={minutes}
+            onValueChange={setMinutes}
             style={{ width: 120, height: 180 }}
             itemStyle={{
               color: colors.text,
@@ -145,8 +161,8 @@ export default function DurationPickerModal({
           </Text>
           <Picker
             accessibilityLabel="Seconds"
-            selectedValue={tempSeconds}
-            onValueChange={setTempSeconds}
+            selectedValue={seconds}
+            onValueChange={setSeconds}
             style={{ width: 120, height: 180 }}
             itemStyle={{
               color: colors.text,
@@ -163,6 +179,29 @@ export default function DurationPickerModal({
           </Picker>
         </View>
       </View>
+    </>
+  );
+}
+
+export default function DurationPickerModal({
+  visible,
+  value,
+  onConfirm,
+  onCancel,
+  maxMinutes = 60,
+  returnFocusRef,
+}: DurationPickerModalProps) {
+  const draft = useDurationDraft(value, visible);
+
+  return (
+    <PickerSheet
+      visible={visible}
+      title="Duration"
+      onSave={() => onConfirm(draft.selection())}
+      onCancel={onCancel}
+      returnFocusRef={returnFocusRef}
+    >
+      <DurationPickerBody draft={draft} maxMinutes={maxMinutes} />
     </PickerSheet>
   );
 }

@@ -1,10 +1,26 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { AccessibilityInfo, View } from 'react-native';
+import { AccessibilityInfo, Modal, View } from 'react-native';
 import DurationPickerModal from '../../components/DurationPickerModal';
 import NumericWheelModal from '../../components/NumericWheelModal';
 
-// #76: tapping outside a set picker saves; Cancel is the only way to discard.
+// #76: Done saves and Cancel (or Android back) discards. Tapping the dimmed
+// area outside the sheet does nothing.
+
+function expectInertBackdrop() {
+  const backdrop = screen.getByTestId('picker-sheet-backdrop', {
+    includeHiddenElements: true,
+  });
+  expect(backdrop.props.onPress).toBeUndefined();
+  expect(backdrop.props.importantForAccessibility).toBe('no-hide-descendants');
+  fireEvent.press(backdrop);
+  expect(
+    screen.queryByRole('button', {
+      name: /and close$/,
+      includeHiddenElements: true,
+    })
+  ).toBeNull();
+}
 
 function renderWheel(
   props: Partial<React.ComponentProps<typeof NumericWheelModal>> = {}
@@ -41,19 +57,29 @@ function renderDuration() {
 }
 
 describe('NumericWheelModal', () => {
-  it('has no Done button', () => {
-    renderWheel();
-    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
-  });
-
-  it('saves the changed value when the backdrop is tapped', () => {
+  it('saves the changed value with Done', () => {
     const { onConfirm, onCancel } = renderWheel();
     fireEvent(screen.getByLabelText('Reps, increment 1'), 'valueChange', 12);
-    fireEvent.press(
-      screen.getByRole('button', { name: 'Save reps and close' })
-    );
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
     expect(onConfirm).toHaveBeenCalledWith(12);
     expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('ignores taps on the backdrop', () => {
+    const { onConfirm, onCancel } = renderWheel();
+    fireEvent(screen.getByLabelText('Reps, increment 1'), 'valueChange', 12);
+    expectInertBackdrop();
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
+  });
+
+  it('discards on the Android back button', () => {
+    const { onConfirm, onCancel } = renderWheel();
+    fireEvent(screen.getByLabelText('Reps, increment 1'), 'valueChange', 12);
+    fireEvent(screen.UNSAFE_getByType(Modal), 'requestClose');
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it('discards the changed value on Cancel', () => {
@@ -100,27 +126,26 @@ describe('NumericWheelModal', () => {
 });
 
 describe('DurationPickerModal', () => {
-  it('has no Done button', () => {
-    renderDuration();
-    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+  it('saves the changed duration with Done', () => {
+    const { onConfirm, onCancel } = renderDuration();
+    fireEvent(screen.getByLabelText('Seconds'), 'valueChange', 45);
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    expect(onConfirm).toHaveBeenCalledWith(105);
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
-  it('saves the changed duration when the backdrop is tapped', () => {
+  it('ignores taps on the backdrop', () => {
     const { onConfirm, onCancel } = renderDuration();
     fireEvent(screen.getByLabelText('Minutes'), 'valueChange', 2);
-    fireEvent.press(
-      screen.getByRole('button', { name: 'Save duration and close' })
-    );
-    expect(onConfirm).toHaveBeenCalledWith(150);
+    expectInertBackdrop();
+    expect(onConfirm).not.toHaveBeenCalled();
     expect(onCancel).not.toHaveBeenCalled();
   });
 
   it('saves a cleared duration as no value', () => {
     const { onConfirm } = renderDuration();
     fireEvent.press(screen.getByRole('button', { name: 'Clear duration' }));
-    fireEvent.press(
-      screen.getByRole('button', { name: 'Save duration and close' })
-    );
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
     expect(onConfirm).toHaveBeenCalledWith(undefined);
   });
 
