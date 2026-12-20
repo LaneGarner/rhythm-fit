@@ -1,11 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Text, TouchableOpacity } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 
 /**
  * Incomplete sets show a green outline with bold green "Mark Complete".
- * Completed sets step back to a neutral border with a green check and
+ * Completed sets step back to a neutral border and
  * secondary "Completed" text.
  */
 export default function SetCompletionButton({
@@ -43,15 +42,6 @@ export default function SetCompletionButton({
       accessibilityLabel={`${label} ${completed ? 'completed' : 'incomplete'}. Tap to ${completed ? 'mark incomplete' : 'mark complete'}`}
       accessibilityState={{ checked: completed }}
     >
-      {completed && (
-        <Ionicons
-          name="checkmark-circle"
-          size={20}
-          color={colors.success.foreground}
-          accessibilityElementsHidden
-          importantForAccessibility="no"
-        />
-      )}
       <Text
         testID="set-completion-label"
         className="text-center text-lg"
