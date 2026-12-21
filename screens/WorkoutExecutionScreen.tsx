@@ -44,6 +44,8 @@ import {
   getUpcomingActivities,
   summarizeUpcomingSets,
 } from '../shared/workoutSession';
+import AppHeader from '../components/AppHeader';
+import HeaderButton from '../components/HeaderButton';
 import WorkoutExecutionLayout from '../components/WorkoutExecutionLayout';
 import WorkoutExecutionSets from '../components/WorkoutExecutionSets';
 import PlateCalculatorModal from '../components/PlateCalculatorModal';
@@ -539,15 +541,28 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
 
   if (!activities.length)
     return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: colors.background,
-          justifyContent: 'center',
-          alignItems: 'center',
-        }}
-      >
-        <Text style={{ color: colors.text }}>Activity not found</Text>
+      <View style={{ flex: 1, backgroundColor: colors.background }}>
+        <AppHeader
+          clearsTopTabBar
+          leftAction={
+            <HeaderButton
+              label="Back"
+              onPress={() => navigation.goBack()}
+              style={{ minWidth: 44, minHeight: 44, justifyContent: 'center' }}
+            />
+          }
+        >
+          {null}
+        </AppHeader>
+        <View
+          style={{
+            flex: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+          }}
+        >
+          <Text style={{ color: colors.text }}>Activity not found</Text>
+        </View>
       </View>
     );
   const notes = activities

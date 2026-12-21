@@ -126,7 +126,10 @@ function harness(kind, initialAppState = 'active') {
       }),
     },
     '../redux/store': {
-      store: { getState: () => ({ activities: { data: records } }) },
+      store: {
+        getState: () => ({ activities: { data: records } }),
+        subscribe: () => () => {},
+      },
     },
   };
   function load(file) {

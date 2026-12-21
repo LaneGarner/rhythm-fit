@@ -1,6 +1,7 @@
 import { Activity, DEFAULT_TRACKING_FIELDS } from './activity';
 import {
   groupActivitiesWithSupersets,
+  getSupersetActivities,
   getSupersetNames,
   isActivityComplete,
 } from './supersetUtils';
@@ -158,6 +159,131 @@ export function nextSessionIndex(
     if (records.some(activity => !isActivityComplete(activity))) return index;
   }
   return -1;
+}
+
+function sameItem(a: SessionItem, b: SessionItem): boolean {
+  return (
+    a.id === b.id &&
+    a.label === b.label &&
+    a.route === b.route &&
+    a.params.activityId === b.params.activityId &&
+    a.params.supersetId === b.params.supersetId &&
+    a.activityIds.length === b.activityIds.length &&
+    a.activityIds.every((id, index) => id === b.activityIds[index])
+  );
+}
+
+/**
+ * Brings a session in line with the latest activities without changing its
+ * order (only Skip reorders a session). Items keep their place; labels and
+ * members follow edits; activities deleted or moved off the session date
+ * drop out; a split or dissolved superset is replaced in place by its
+ * surviving activities in day order; an activity that left a superset stays
+ * in the session right after it. Activities never in the session are not
+ * added. The cursor stays on the same logical item: a replaced current item
+ * moves to its first open replacement, and a removed one to the next open
+ * item (the session ends when none is left, as advancing would). Returns the
+ * same session object when nothing changed.
+ */
+export function reconcileSession(
+  session: WorkoutSession,
+  activities: Activity[]
+): WorkoutSession | null {
+  const day = activities.filter(activity => activity.date === session.date);
+  const byId = new Map(day.map(activity => [activity.id, activity]));
+  const dayOrder = (a: Activity, b: Activity) =>
+    (a.order ?? Number.MAX_SAFE_INTEGER) -
+      (b.order ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id);
+  const groupItem = (key: string): SessionItem | null => {
+    const members = getSupersetActivities(day, key);
+    if (members.length)
+      return {
+        id: key,
+        activityIds: members.map(activity => activity.id),
+        label: getSupersetNames(members),
+        route: 'SupersetExecution',
+        params: { supersetId: key },
+      };
+    const activity = byId.get(key);
+    return activity
+      ? {
+          id: key,
+          activityIds: [key],
+          label: getSupersetNames([activity]),
+          route: 'ActivityExecution',
+          params: { activityId: key },
+        }
+      : null;
+  };
+
+  const itemIds = new Set(session.items.map(item => item.id));
+  const items: SessionItem[] = [];
+  const origins: number[] = [];
+  session.items.forEach((item, origin) => {
+    const keys: string[] = [];
+    if (
+      item.route === 'SupersetExecution' &&
+      getSupersetActivities(day, item.id).length
+    )
+      keys.push(item.id);
+    const survivors = item.activityIds
+      .flatMap(id => byId.get(id) ?? [])
+      .sort(dayOrder);
+    for (const activity of survivors) {
+      const key = activity.supersetId || activity.id;
+      // An activity that joined another session item continues there.
+      if (keys.includes(key) || (key !== item.id && itemIds.has(key))) continue;
+      keys.push(key);
+    }
+    for (const key of keys) {
+      if (items.some(existing => existing.id === key)) continue;
+      const next = groupItem(key);
+      if (!next) continue;
+      items.push(next);
+      origins.push(origin);
+    }
+  });
+  if (!items.length) return null;
+
+  const current = session.items[session.index];
+  const isOpen = (item: SessionItem) =>
+    item.activityIds.some(id => {
+      const activity = byId.get(id);
+      return activity !== undefined && !isActivityComplete(activity);
+    });
+  let candidates = items.filter((_, index) => origins[index] === session.index);
+  if (!candidates.length)
+    candidates = items.filter(item =>
+      item.activityIds.some(id => current.activityIds.includes(id))
+    );
+  let index: number;
+  let rest = session.rest;
+  if (candidates.length) {
+    const target =
+      candidates.find(item => item.id === current.id) ??
+      candidates.find(isOpen) ??
+      candidates[candidates.length - 1];
+    index = items.indexOf(target);
+  } else {
+    const after = origins.findIndex(origin => origin > session.index);
+    index = nextSessionIndex(
+      { ...session, items },
+      activities,
+      after < 0 ? items.length : after
+    );
+    if (index < 0) return null;
+    rest = undefined;
+  }
+
+  if (
+    index === session.index &&
+    rest === session.rest &&
+    items.length === session.items.length &&
+    items.every((item, position) => sameItem(item, session.items[position]))
+  )
+    return session;
+  const { rest: _, ...base } = session;
+  return { ...base, items, index, ...(rest ? { rest } : {}) };
 }
 
 export function getUpcomingActivities(

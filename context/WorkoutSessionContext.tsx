@@ -14,6 +14,7 @@ import {
   createWorkoutSession,
   nextSessionIndex,
   parseWorkoutSession,
+  reconcileSession,
   restFromTimer,
   restRemaining,
   SessionItem,
@@ -45,7 +46,7 @@ export function WorkoutSessionProvider({
 }) {
   const { user, isLoading: authLoading } = useAuth();
   const timer = useTimerMetadata();
-  const { startCountdown, pauseTimer, stopTimer, getTimerState } =
+  const { startCountdown, pauseTimer, stopTimer, getTimerState, rekeyTimer } =
     useTimerActions();
   const key = workoutSessionStorageKey(user?.id);
   const [session, setSession] = useState<WorkoutSession | null>(null);
@@ -160,6 +161,39 @@ export function WorkoutSessionProvider({
     commit,
     getTimerState,
   ]);
+
+  // Follow edits to the session's activities (a split superset, a rename, a
+  // delete). An empty or loading activity list is not hydrated yet: never
+  // reconcile against it.
+  useEffect(() => {
+    if (loadedKey !== key) return;
+    let seen: unknown = null;
+    const sync = () => {
+      const { data, loading } = store.getState().activities;
+      if (data === seen) return;
+      seen = data;
+      const value = sessionRef.current;
+      if (!value || loading || !data.length) return;
+      const next = reconcileSession(value, data);
+      if (next === value) return;
+      const timerId = getTimerState().activityId;
+      const bound = value.items.find(item => item.id === timerId);
+      if (bound && !next?.items.some(item => item.id === bound.id)) {
+        const isCurrent = bound === value.items[value.index];
+        const shares = (item?: SessionItem) =>
+          item?.activityIds.some(id => bound.activityIds.includes(id));
+        const target = isCurrent
+          ? next?.items[next.index]
+          : next?.items.find(shares);
+        if (target && shares(target))
+          rekeyTimer(bound.id, target.id, target.label);
+        else if (isCurrent) stopTimer();
+      }
+      commit(next);
+    };
+    sync();
+    return store.subscribe(sync);
+  }, [loadedKey, key, commit, getTimerState, rekeyTimer, stopTimer]);
 
   const start = (date: string, items: SessionItem[]) => {
     if (loadedKey !== key || !items.length) return;

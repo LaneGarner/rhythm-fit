@@ -74,6 +74,7 @@ interface TimerContextValue {
     startedAt: number | null
   ) => void;
   formatTime: (seconds: number) => string;
+  rekeyTimer: (fromId: string, toId: string, activityName: string) => void;
 }
 
 type TimerActions = Omit<TimerContextValue, 'timer'> & {
@@ -567,6 +568,20 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     [scheduleTimerNotification, cancelTimerNotification]
   );
 
+  // Moves a timer to a new owner; time, pause state and mode carry over.
+  const rekeyTimer = useCallback(
+    (fromId: string, toId: string, activityName: string) => {
+      const rekey = (prev: TimerState) =>
+        prev.activityId === fromId
+          ? { ...prev, activityId: toId, activityName }
+          : prev;
+      // getTimerState must see the new owner before the next render.
+      timerRef.current = rekey(timerRef.current);
+      setTimer(rekey);
+    },
+    []
+  );
+
   const formatTime = formatTimerClock;
 
   const value: TimerContextValue = {
@@ -584,6 +599,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     startCountdown,
     formatTime,
     applyActivityTimer,
+    rekeyTimer,
   };
 
   const latest = useRef(value);
@@ -604,6 +620,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
       formatTime: (...args) => latest.current.formatTime(...args),
       applyActivityTimer: (...args) =>
         latest.current.applyActivityTimer(...args),
+      rekeyTimer: (...args) => latest.current.rekeyTimer(...args),
       getTimerState: () => timerRef.current,
     }),
     []
