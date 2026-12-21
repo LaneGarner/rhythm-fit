@@ -11,7 +11,12 @@ import {
   useWorkoutSession,
   WorkoutSessionProvider,
 } from '../../context/WorkoutSessionContext';
-import { setActivities } from '../../redux/activitySlice';
+import {
+  breakSuperset,
+  deleteActivity,
+  setActivities,
+  updateActivity,
+} from '../../redux/activitySlice';
 import { store } from '../../redux/store';
 import { Activity } from '../../shared/activity';
 import {
@@ -317,6 +322,135 @@ describe('end', () => {
     expect(view.result.current.current).toBeNull();
     expect(view.result.current.timer.activityId).toBeNull();
     expect(await stored()).toBeNull();
+  });
+});
+
+describe('following activity edits (#78)', () => {
+  const S = 'superset-1';
+  const withSuperset = (): Activity[] => [
+    makeActivity('a', { name: 'A', order: 0, sets: [makeSet('a-1')] }),
+    makeActivity('row', {
+      name: 'Row',
+      order: 1,
+      supersetId: S,
+      supersetPosition: 1,
+      sets: [makeSet('row-1')],
+    }),
+    makeActivity('curl', {
+      name: 'Curl',
+      order: 2,
+      supersetId: S,
+      supersetPosition: 2,
+      sets: [makeSet('curl-1')],
+    }),
+    makeActivity('b', { name: 'B', order: 3, sets: [makeSet('b-1')] }),
+  ];
+  async function onSuperset() {
+    testStore.dispatch(setActivities(withSuperset()));
+    const view = await ready();
+    call(view, v =>
+      v.start(SEED_DATE, buildSessionItems(withSuperset(), SEED_DATE))
+    );
+    expect(call(view, v => v.advance())?.id).toBe(S);
+    return view;
+  }
+
+  it('replaces a split current superset in place and keeps its running rest', async () => {
+    const view = await onSuperset();
+    act(() => {
+      jest.advanceTimersByTime(20000);
+    });
+    act(() => {
+      testStore.dispatch(breakSuperset(S));
+    });
+    expect(ids(view)).toEqual(['a', 'row', 'curl', 'b']);
+    expect(view.result.current.current?.id).toBe('row');
+    expect(view.result.current.timer).toMatchObject({
+      activityId: 'row',
+      activityName: 'Row',
+      seconds: 100,
+      isRest: true,
+      isRunning: true,
+    });
+    expect(view.result.current.session?.rest).toEqual({
+      remaining: 100,
+      endsAt: T0 + 120000,
+    });
+    expect(await stored()).toEqual(view.result.current.session);
+  });
+
+  it('advances from the first split activity to the next one', async () => {
+    const view = await onSuperset();
+    call(view, v => v.skipRest());
+    act(() => {
+      testStore.dispatch(breakSuperset(S));
+    });
+    act(() => {
+      testStore.dispatch(
+        updateActivity({
+          ...testStore.getState().activities.data.find(a => a.id === 'row')!,
+          sets: [makeSet('row-1', { completed: true })],
+        })
+      );
+    });
+    expect(call(view, v => v.advance('row'))?.id).toBe('curl');
+    expect(view.result.current.current?.params).toEqual({
+      activityId: 'curl',
+    });
+  });
+
+  it('keeps a paused count-up timer, elapsed time and mode across a split', async () => {
+    const view = await onSuperset();
+    call(view, v => v.skipRest());
+    call(view, v => v.timerActions.setTimerMode('countUp'));
+    call(view, v => v.timerActions.startTimer(S, 'Superset'));
+    act(() => {
+      jest.advanceTimersByTime(30000);
+    });
+    call(view, v => v.timerActions.pauseTimer());
+    act(() => {
+      testStore.dispatch(breakSuperset(S));
+    });
+    expect(view.result.current.timer).toMatchObject({
+      activityId: 'row',
+      activityName: 'Row',
+      seconds: 30,
+      isRunning: false,
+      mode: 'countUp',
+    });
+  });
+
+  it('moves past a deleted current item and stops its rest', async () => {
+    const view = await onSuperset();
+    act(() => {
+      testStore.dispatch(deleteActivity('row'));
+      testStore.dispatch(deleteActivity('curl'));
+    });
+    expect(ids(view)).toEqual(['a', 'b']);
+    expect(view.result.current.current?.id).toBe('b');
+    expect(view.result.current.session?.rest).toBeUndefined();
+    expect(view.result.current.timer.activityId).toBeNull();
+  });
+
+  it('writes nothing when the session is unaffected', async () => {
+    const view = await onSuperset();
+    await stored();
+    const session = view.result.current.session;
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    act(() => {
+      testStore.dispatch(
+        updateActivity({
+          ...testStore.getState().activities.data.find(a => a.id === 'a')!,
+          notes: 'edited',
+        })
+      );
+    });
+    await settle();
+    expect(view.result.current.session).toBe(session);
+    expect(AsyncStorage.setItem).not.toHaveBeenCalledWith(
+      LOCAL_KEY,
+      expect.anything()
+    );
   });
 });
 

@@ -262,9 +262,13 @@ describe('marking sets', () => {
 describe('empty, loading, and error states', () => {
   it('explains when the activity no longer exists', async () => {
     testStore.dispatch(setActivities([benchPress()]));
-    await renderScreen({ activityId: 'deleted-elsewhere' });
+    const { navigation } = await renderScreen({
+      activityId: 'deleted-elsewhere',
+    });
     expect(await screen.findByText('Activity not found')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
   it('shows the empty-sets hint for an activity without sets', async () => {
@@ -531,5 +535,58 @@ describe('auto-completing a timed set (#67)', () => {
 
     expect(sets('plank')).toEqual([true, false, false]);
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('session after splitting a superset (#78)', () => {
+  it('keeps the split activity in the session and advances to the next one', async () => {
+    const [row, curl] = supersetPair().map(
+      ({ supersetId: _id, supersetPosition: _position, ...rest }) => rest
+    );
+    testStore.dispatch(
+      setActivities([
+        benchPress(),
+        {
+          ...row,
+          sets: row.sets?.map((set, i) => ({ ...set, completed: i < 2 })),
+        },
+        curl,
+      ])
+    );
+    // Saved before the split: the superset is the current item.
+    await AsyncStorage.setItem(
+      'rhythm_workout_session_v1:local',
+      JSON.stringify({
+        version: 1,
+        date: row.date,
+        items: [
+          {
+            id: 'bench',
+            activityIds: ['bench'],
+            label: 'Bench Press',
+            route: 'ActivityExecution',
+            params: { activityId: 'bench' },
+          },
+          {
+            id: SUPERSET_ID,
+            activityIds: ['row', 'curl'],
+            label: 'Band Row → Curl',
+            route: 'SupersetExecution',
+            params: { supersetId: SUPERSET_ID },
+          },
+        ],
+        index: 1,
+        restDuration: 120,
+      })
+    );
+    const { navigation } = await renderScreen({ activityId: 'row' });
+
+    // The banner (and Watch set sync) only show while the screen is in session.
+    expect(await screen.findByText('Session active')).toBeOnTheScreen();
+    expect(screen.getByText(/2 of 3/)).toBeOnTheScreen();
+    fireEvent.press(setButton(3));
+    expect(navigation.replace).toHaveBeenCalledWith('ActivityExecution', {
+      activityId: 'curl',
+    });
   });
 });

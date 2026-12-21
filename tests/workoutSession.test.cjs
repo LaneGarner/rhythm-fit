@@ -9,6 +9,7 @@ const {
   getUpcomingActivities,
   nextSessionIndex,
   parseWorkoutSession,
+  reconcileSession,
   restFromTimer,
   restRemaining,
   shouldAdoptRestDuration,
@@ -249,4 +250,173 @@ test('skipCurrentItem moves the current item to the end', () => {
     ids
   );
   assert.equal(last.index, 2);
+});
+
+// Session items: squat, press, pair (pull → raise), running.
+const unpaired = (list, ...ids) =>
+  list.map(a => {
+    if (!ids.includes(a.id)) return a;
+    const { supersetId: _s, supersetPosition: _p, ...rest } = a;
+    return rest;
+  });
+const itemIds = s => s.items.map(item => item.id);
+
+test('reconcileSession returns the same session when nothing changed', () => {
+  const s = { ...session(), index: 2, rest: { remaining: 30 } };
+  assert.equal(reconcileSession(s, records), s);
+  assert.equal(
+    reconcileSession(
+      s,
+      records.map(a => ({ ...a, notes: 'edited' }))
+    ),
+    s
+  );
+});
+
+test('reconcileSession replaces a split current superset in place', () => {
+  const s = { ...session(), index: 2, rest: { remaining: 30, endsAt: 5 } };
+  const next = reconcileSession(s, unpaired(records, 'pull', 'raise'));
+  assert.deepEqual(itemIds(next), [
+    'squat',
+    'press',
+    'pull',
+    'raise',
+    'running',
+  ]);
+  assert.equal(next.index, 2);
+  assert.deepEqual(next.items[2], {
+    id: 'pull',
+    activityIds: ['pull'],
+    label: 'pull',
+    route: 'ActivityExecution',
+    params: { activityId: 'pull' },
+  });
+  assert.deepEqual(next.rest, s.rest, 'a replaced item keeps its rest');
+  assert.equal(
+    reconcileSession(next, unpaired(records, 'pull', 'raise')),
+    next
+  );
+});
+
+test('reconcileSession points at the first open replacement', () => {
+  const s = { ...session(), index: 2 };
+  const changed = unpaired(records, 'pull', 'raise').map(a =>
+    a.id === 'pull' ? { ...a, completed: true } : a
+  );
+  const next = reconcileSession(s, changed);
+  assert.equal(next.items[next.index].id, 'raise');
+  const allDone = changed.map(a =>
+    a.id === 'raise' ? { ...a, completed: true } : a
+  );
+  const done = reconcileSession(s, allDone);
+  assert.equal(done.items[done.index].id, 'raise');
+  assert.equal(nextSessionIndex(done, allDone), 4, 'advance continues after');
+});
+
+test('reconcileSession keeps the cursor when a non-current superset splits', () => {
+  const s = { ...session(), index: 3 };
+  const next = reconcileSession(s, unpaired(records, 'pull', 'raise'));
+  assert.deepEqual(itemIds(next), [
+    'squat',
+    'press',
+    'pull',
+    'raise',
+    'running',
+  ]);
+  assert.equal(next.items[next.index].id, 'running');
+});
+
+test('reconcileSession updates labels in place and never reorders or adds', () => {
+  const skipped = skipCurrentItem(session(), 1); // press, pair, running, squat
+  const changed = records.map(a => {
+    if (a.id === 'squat') return { ...a, name: 'Front Squat', order: 0 };
+    if (a.id === 'running') return { ...a, order: -1 };
+    return a;
+  });
+  const next = reconcileSession(skipped, [
+    ...changed,
+    row('added', { order: 0 }),
+  ]);
+  assert.deepEqual(itemIds(next), ['press', 'pair', 'running', 'squat']);
+  assert.equal(next.items[3].label, 'Front Squat');
+  assert.equal(next.index, 0);
+});
+
+test('reconcileSession follows superset members that join, leave, or reorder', () => {
+  const s = { ...session(), index: 2 };
+  const triset = [
+    ...records.map(a => {
+      if (a.id === 'pull') return { ...a, supersetPosition: 2 };
+      if (a.id === 'raise') return { ...a, supersetPosition: 1 };
+      return a;
+    }),
+    row('curl', { order: 6, supersetId: 'pair', supersetPosition: 3 }),
+  ];
+  const grown = reconcileSession(s, triset);
+  assert.deepEqual(grown.items[2].activityIds, ['raise', 'pull', 'curl']);
+  assert.equal(grown.items[2].label, 'raise → pull → curl');
+  assert.equal(grown.index, 2);
+
+  // removeFromSuperset on a triset: the pair stays and curl follows it.
+  const left = reconcileSession(grown, unpaired(triset, 'curl'));
+  assert.deepEqual(itemIds(left), [
+    'squat',
+    'press',
+    'pair',
+    'curl',
+    'running',
+  ]);
+  assert.equal(left.items[left.index].id, 'pair');
+
+  // A single item that joins a superset in the session continues there.
+  const joined = reconcileSession(
+    s,
+    records.map(a =>
+      a.id === 'press' ? { ...a, supersetId: 'pair', supersetPosition: 3 } : a
+    )
+  );
+  assert.deepEqual(itemIds(joined), ['squat', 'pair', 'running']);
+  assert.deepEqual(joined.items[1].activityIds, ['pull', 'raise', 'press']);
+  assert.equal(joined.items[joined.index].id, 'pair');
+});
+
+test('reconcileSession drops deleted activities and ones moved to another day', () => {
+  const s = { ...session(), index: 1 };
+  const next = reconcileSession(
+    s,
+    records
+      .filter(a => a.id !== 'squat')
+      .map(a => (a.id === 'raise' ? { ...a, date: '2026-11-08' } : a))
+  );
+  assert.deepEqual(itemIds(next), ['press', 'pair', 'running']);
+  assert.deepEqual(next.items[1].activityIds, ['pull']);
+  assert.equal(next.items[next.index].id, 'press');
+});
+
+test('reconcileSession moves a removed current item to the next open item', () => {
+  const s = { ...session(), index: 1, rest: { remaining: 30 } };
+  const next = reconcileSession(
+    s,
+    records.filter(a => a.id !== 'press')
+  );
+  assert.deepEqual(itemIds(next), ['squat', 'pair', 'running']);
+  assert.equal(next.items[next.index].id, 'pair');
+  assert.equal(next.rest, undefined, 'its rest goes with it');
+
+  const pairDone = records
+    .filter(a => a.id !== 'press')
+    .map(a => (a.supersetId === 'pair' ? { ...a, completed: true } : a));
+  const skipDone = reconcileSession(s, pairDone);
+  assert.equal(skipDone.items[skipDone.index].id, 'running');
+
+  const last = { ...session(), index: 3 };
+  assert.equal(
+    reconcileSession(
+      last,
+      records.filter(a => a.id !== 'running')
+    ),
+    null,
+    'with no open item after it, the session ends'
+  );
+  assert.equal(reconcileSession(s, [row('other')]), null);
 });

@@ -5,7 +5,7 @@ import dayjs from 'dayjs';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { useWorkoutSession } from '../context/WorkoutSessionContext';
 import ActivityForm, { ActivityFormHandle } from '../components/ActivityForm';
 import {
@@ -30,6 +30,7 @@ dayjs.extend(isSameOrAfter);
 export default function EditActivityScreen({ navigation, route }: any) {
   const { activityId, supersetId: paramSupersetId } = route.params;
   const dispatch = useDispatch();
+  const reduxStore = useStore<RootState>();
   const sessionControls = useWorkoutSession();
   const { colorScheme, colors } = useTheme();
   const isDark = colorScheme === 'dark';
@@ -83,7 +84,21 @@ export default function EditActivityScreen({ navigation, route }: any) {
 
   const finishEditing = useCallback(() => {
     const current = sessionControls.current;
-    if (current && current.id !== (resolvedSupersetId || activityId)) {
+    // Read the latest activities: a save may have just split this superset.
+    const exists =
+      current &&
+      reduxStore
+        .getState()
+        .activities.data.some(a =>
+          current.route === 'SupersetExecution'
+            ? a.supersetId === current.params.supersetId
+            : a.id === current.params.activityId
+        );
+    if (
+      current &&
+      exists &&
+      current.id !== (resolvedSupersetId || activityId)
+    ) {
       navigation.popTo('Main', {
         screen: 'Weekly',
         params: { screen: current.route, params: current.params },
@@ -91,7 +106,13 @@ export default function EditActivityScreen({ navigation, route }: any) {
     } else {
       navigation.goBack();
     }
-  }, [navigation, sessionControls.current, resolvedSupersetId, activityId]);
+  }, [
+    navigation,
+    sessionControls.current,
+    reduxStore,
+    resolvedSupersetId,
+    activityId,
+  ]);
 
   // ── Single activity helpers (unchanged from original) ──
 
