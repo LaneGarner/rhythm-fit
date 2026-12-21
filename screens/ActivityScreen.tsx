@@ -7,9 +7,9 @@ dayjs.extend(isSameOrAfter);
 import { useDispatch } from 'react-redux';
 import ActivityForm from '../components/ActivityForm';
 import { addActivity } from '../redux/activitySlice';
-import { Activity, RecurringConfig } from '../types/activity';
+import { Activity, RecurringConfig } from '../shared/activity';
 import { useWeekBoundaries } from '../hooks/useWeekBoundaries';
-import { generateSupersetId } from '../utils/supersetUtils';
+import { generateSupersetId } from '../shared/supersetUtils';
 
 export default function ActivityScreen({ navigation, route }: any) {
   const { date } = route.params || {};

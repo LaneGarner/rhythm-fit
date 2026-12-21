@@ -17,9 +17,13 @@ function load(file) {
   );
   return exports;
 }
-const { buildExecutionUnits, getExecutionOutcome } = load(
-  path.resolve(__dirname, '../utils/workoutExecution.ts')
-);
+const {
+  buildExecutionUnits,
+  describeAutoAdvance,
+  getExecutionOutcome,
+  getFinishedSetCountdown,
+  getNextUnit,
+} = load(path.resolve(__dirname, '../shared/workoutExecution.ts'));
 const set = (id, completed = false) => ({
   id,
   completed,
@@ -110,4 +114,100 @@ test('plate calculator changes do not trigger completion or timers, and missing 
     ).updated.length,
     0
   );
+});
+
+const timed = (id, completed = false) => ({ id, completed, time: 60 });
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('getNextUnit returns the first open set of a single activity', () => {
+  const a = activity('plank', [
+    timed('one', true),
+    timed('two'),
+    timed('three'),
+  ]);
+  const next = getNextUnit([a], false);
+  assert.equal(next.unit.id, 'two');
+  assert.equal(next.unit.number, 2);
+  assert.equal(next.entry.set.id, 'two');
+  assert.equal(next.entry.setIndex, 1);
+});
+
+test('getNextUnit walks superset round entries in order', () => {
+  const row = {
+    ...activity('row', [timed('r1'), timed('r2')]),
+    supersetPosition: 1,
+  };
+  const curl = {
+    ...activity('curl', [timed('c1'), timed('c2')]),
+    supersetPosition: 2,
+  };
+  let next = getNextUnit([row, curl], true);
+  assert.deepEqual(plain([next.unit.number, next.entry.set.id]), [1, 'r1']);
+  row.sets = [timed('r1', true), timed('r2')];
+  next = getNextUnit([row, curl], true);
+  assert.deepEqual(plain([next.unit.number, next.entry.set.id]), [1, 'c1']);
+  curl.sets = [timed('c1', true), timed('c2')];
+  next = getNextUnit([row, curl], true);
+  assert.deepEqual(plain([next.unit.number, next.entry.set.id]), [2, 'r2']);
+});
+
+test('getNextUnit returns null after the last set', () => {
+  assert.equal(getNextUnit([activity('a', [timed('one', true)])], false), null);
+  assert.equal(getNextUnit([activity('a', [])], false), null);
+});
+
+const running = {
+  activityId: 'plank',
+  activityCountdown: { setId: 'one' },
+  isRunning: true,
+  hasTimeRemaining: true,
+};
+
+test('getFinishedSetCountdown reports only a set countdown that runs out', () => {
+  const finished = { ...running, isRunning: false, hasTimeRemaining: false };
+  assert.equal(getFinishedSetCountdown(running, finished, 'plank'), 'one');
+  // Paused: time remains.
+  assert.equal(
+    getFinishedSetCountdown(running, { ...running, isRunning: false }, 'plank'),
+    null
+  );
+  // Reset, stop, or skip: the set countdown is cleared.
+  for (const cleared of [
+    { ...finished, activityCountdown: undefined },
+    { ...finished, activityId: null, activityCountdown: undefined },
+  ])
+    assert.equal(getFinishedSetCountdown(running, cleared, 'plank'), null);
+  // A rest countdown has no set.
+  assert.equal(
+    getFinishedSetCountdown(
+      { ...running, activityCountdown: undefined },
+      { ...finished, activityCountdown: undefined },
+      'plank'
+    ),
+    null
+  );
+  // Another screen's timer, or a timer that was not running.
+  assert.equal(getFinishedSetCountdown(running, finished, 'other'), null);
+  assert.equal(getFinishedSetCountdown(finished, finished, 'plank'), null);
+});
+
+test('describeAutoAdvance names the completed and next sets', () => {
+  const a = activity('Plank', [timed('one', true), timed('two')]);
+  const units = buildExecutionUnits([a], false);
+  const done = units
+    .flatMap(unit => unit.entries)
+    .find(e => e.set.id === 'one');
+  assert.deepEqual(
+    plain(describeAutoAdvance(done, getNextUnit([a], false), false)),
+    {
+      set: 'Set 1',
+      done: 'Set 1 complete.',
+      next: 'Next: Plank set 2',
+    }
+  );
+  assert.deepEqual(plain(describeAutoAdvance(done, null, true)), {
+    set: 'Plank set 1',
+    done: 'Plank set 1 complete.',
+    next: null,
+  });
 });

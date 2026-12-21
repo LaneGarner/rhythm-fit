@@ -5,7 +5,17 @@ import {
 } from '../utils/watchWorkoutType';
 import { updateActivity } from '../redux/activitySlice';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Text, TouchableOpacity, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Alert,
+  Animated,
+  AppState,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState, store } from '../redux/store';
 import { batchUpdateActivities } from '../redux/activitySlice';
@@ -19,18 +29,23 @@ import {
   getSupersetLabel,
   getSupersetNames,
   isActivityComplete,
-} from '../utils/supersetUtils';
+} from '../shared/supersetUtils';
 import {
   buildExecutionUnits,
+  describeAutoAdvance,
   ExecutionSetChange,
   getExecutionOutcome,
-} from '../utils/workoutExecution';
+  getFinishedSetCountdown,
+  getNextUnit,
+} from '../shared/workoutExecution';
 import { watchWorkout } from '../modules/watch-workout';
 import {
   buildSessionItems,
   getUpcomingActivities,
   summarizeUpcomingSets,
-} from '../utils/workoutSession';
+} from '../shared/workoutSession';
+import AppHeader from '../components/AppHeader';
+import HeaderButton from '../components/HeaderButton';
 import WorkoutExecutionLayout from '../components/WorkoutExecutionLayout';
 import WorkoutExecutionSets from '../components/WorkoutExecutionSets';
 import PlateCalculatorModal from '../components/PlateCalculatorModal';
@@ -46,7 +61,8 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
   );
   const dispatch = useDispatch();
   const { colors } = useTheme();
-  const { autoRestTimer, autoRecordWatch } = usePreferences();
+  const { autoRestTimer, autoAdvanceSets, autoRecordWatch } = usePreferences();
+  const insets = useSafeAreaInsets();
   const timer = useTimerMetadata();
   const { startCountdown, stopTimer, getTimerState } = useTimerActions();
   const sessionControls = useWorkoutSession();
@@ -69,6 +85,12 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
   const timerName = grouped ? getSupersetLabel(activities.length) : title;
   const restEnabled = activities.every(
     activity => activity.restTimerEnabled ?? autoRestTimer
+  );
+  const autoAdvanceEnabled = activities.every(
+    activity => activity.autoAdvanceSets ?? autoAdvanceSets
+  );
+  const hasTimedSets = activities.some(activity =>
+    activity.sets?.some(set => (set.time ?? 0) > 0)
   );
 
   const sessionIndex =
@@ -228,7 +250,7 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
         activities.some(item => item.id === activity.id)
       );
     const outcome = getExecutionOutcome(latest, changes);
-    if (!outcome.updated.length) return;
+    if (!outcome.updated.length) return null;
     dispatch(batchUpdateActivities(outcome.updated));
     const active = getTimerState();
     const countdown = active.activityCountdown;
@@ -265,7 +287,144 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
           timer.targetSeconds > 0 ? timer.targetSeconds : 120
         );
     }
+    return outcome;
   };
+
+  // Auto-complete a timed set when its own countdown runs out (#67).
+  const [autoAdvance, setAutoAdvance] = useState<{
+    activityId: string;
+    setId: string;
+    set: string;
+    done: string;
+    next: string | null;
+    restStarted: boolean;
+  } | null>(null);
+  const latestActivities = () => {
+    const latest = store.getState().activities.data;
+    return activities.flatMap(
+      activity => latest.find(item => item.id === activity.id) ?? []
+    );
+  };
+  const completeFinishedSet = (setId: string) => {
+    const latest = latestActivities();
+    if (!latest.every(activity => activity.autoAdvanceSets ?? autoAdvanceSets))
+      return;
+    const entry = buildExecutionUnits(latest, grouped)
+      .flatMap(unit => unit.entries)
+      .find(candidate => candidate.set.id === setId);
+    // Already completed (by hand, the Watch, or an earlier pass): do nothing.
+    if (!entry || entry.set.completed) return;
+    const outcome = handleChanges([
+      { activityId: entry.activity.id, setId, updates: { completed: true } },
+    ]);
+    if (!outcome) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const message = describeAutoAdvance(
+      entry,
+      getNextUnit(latestActivities(), grouped),
+      grouped
+    );
+    AccessibilityInfo.announceForAccessibility(
+      [message.done, message.next].filter(Boolean).join(' ')
+    );
+    // The last set follows the existing activity-advance rules above.
+    if (outcome.finished) return;
+    setAutoAdvance({
+      activityId: entry.activity.id,
+      setId,
+      ...message,
+      // The rest countdown starts asynchronously; Undo checks it is running.
+      restStarted: outcome.startRest,
+    });
+  };
+  const undoAutoAdvance = () => {
+    if (!autoAdvance) return;
+    setAutoAdvance(null);
+    const active = getTimerState();
+    if (
+      autoAdvance.restStarted &&
+      active.activityId === timerId &&
+      active.isRest
+    ) {
+      if (inSession) sessionControls.skipRest();
+      else stopTimer();
+    }
+    // Incomplete sets sort first, so the restored set is current again.
+    handleChanges([
+      {
+        activityId: autoAdvance.activityId,
+        setId: autoAdvance.setId,
+        updates: { completed: false },
+      },
+    ]);
+    AccessibilityInfo.announceForAccessibility(
+      `${autoAdvance.set} marked incomplete.`
+    );
+  };
+  useEffect(() => {
+    if (!autoAdvance) return;
+    const timeout = setTimeout(() => setAutoAdvance(null), 5000);
+    return () => clearTimeout(timeout);
+  }, [autoAdvance]);
+  const bannerOffset = useRef(new Animated.Value(0)).current;
+  const reduceMotion = useRef(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then(enabled => {
+        reduceMotion.current = enabled;
+      })
+      .catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      enabled => {
+        reduceMotion.current = enabled;
+      }
+    );
+    return () => subscription.remove();
+  }, []);
+  useEffect(() => {
+    if (!autoAdvance) return;
+    if (reduceMotion.current) {
+      bannerOffset.setValue(0);
+      return;
+    }
+    bannerOffset.setValue(24);
+    Animated.timing(bannerOffset, {
+      toValue: 0,
+      duration: 200,
+      useNativeDriver: true,
+    }).start();
+  }, [autoAdvance, bannerOffset]);
+  // The single place that turns a finished set countdown into a completed
+  // set. A pause keeps time remaining and a reset, stop, or skip clears the
+  // countdown, so only a timer that runs out gets here.
+  const completeFinishedSetRef = useRef(completeFinishedSet);
+  completeFinishedSetRef.current = completeFinishedSet;
+  const previousTimer = useRef(timer);
+  const handledFinish = useRef<string | null>(null);
+  const pendingFinish = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = previousTimer.current;
+    previousTimer.current = timer;
+    const setId = getFinishedSetCountdown(previous, timer, timerId);
+    if (!setId) return;
+    const key = `${setId}:${previous.startedAt}`;
+    if (handledFinish.current === key) return;
+    handledFinish.current = key;
+    if (AppState.currentState === 'active')
+      completeFinishedSetRef.current(setId);
+    else pendingFinish.current = setId;
+  }, [timer, timerId]);
+  useEffect(() => {
+    // A countdown that ends in the background completes once on return.
+    const subscription = AppState.addEventListener('change', state => {
+      const setId = pendingFinish.current;
+      if (state !== 'active' || !setId) return;
+      pendingFinish.current = null;
+      completeFinishedSetRef.current(setId);
+    });
+    return () => subscription.remove();
+  }, []);
   const watchSetExchange = useRef(async (_isActive: () => boolean) => {});
   watchSetExchange.current = async isActive => {
     const latest = store.getState().activities.data;
@@ -382,15 +541,28 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
 
   if (!activities.length)
     return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: colors.background,
-          justifyContent: 'center',
-          alignItems: 'center',
-        }}
-      >
-        <Text style={{ color: colors.text }}>Activity not found</Text>
+      <View style={{ flex: 1, backgroundColor: colors.background }}>
+        <AppHeader
+          clearsTopTabBar
+          leftAction={
+            <HeaderButton
+              label="Back"
+              onPress={() => navigation.goBack()}
+              style={{ minWidth: 44, minHeight: 44, justifyContent: 'center' }}
+            />
+          }
+        >
+          {null}
+        </AppHeader>
+        <View
+          style={{
+            flex: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+          }}
+        >
+          <Text style={{ color: colors.text }}>Activity not found</Text>
+        </View>
       </View>
     );
   const notes = activities
@@ -431,6 +603,78 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
                     )
                   ),
               }
+        }
+        autoAdvanceToggle={
+          hasTimedSets
+            ? {
+                enabled: autoAdvanceEnabled,
+                onToggle: enabled =>
+                  dispatch(
+                    batchUpdateActivities(
+                      activities.map(activity => ({
+                        ...activity,
+                        autoAdvanceSets: enabled,
+                      }))
+                    )
+                  ),
+              }
+            : undefined
+        }
+        footer={
+          autoAdvance && (
+            <Animated.View
+              accessibilityLiveRegion="polite"
+              style={{
+                transform: [{ translateY: bannerOffset }],
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                columnGap: 12,
+                paddingLeft: 16,
+                paddingRight: 8,
+                paddingTop: 4,
+                paddingBottom: 4 + insets.bottom,
+                borderTopWidth: 1,
+                borderTopColor: colors.border,
+                backgroundColor: colors.surface,
+              }}
+            >
+              <Text
+                style={{
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: 200,
+                  paddingVertical: 8,
+                  color: colors.text,
+                }}
+              >
+                <Text style={{ fontWeight: '700' }}>{autoAdvance.done}</Text>
+                {autoAdvance.next ? ` ${autoAdvance.next}` : ''}
+              </Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Undo"
+                accessibilityHint={`Marks ${autoAdvance.set.toLowerCase()} incomplete`}
+                onPress={undoAutoAdvance}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  paddingHorizontal: 12,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text
+                  style={{
+                    color: colors.primary.foreground,
+                    fontWeight: '600',
+                  }}
+                >
+                  Undo
+                </Text>
+              </TouchableOpacity>
+            </Animated.View>
+          )
         }
         onSkipRest={
           inSession &&

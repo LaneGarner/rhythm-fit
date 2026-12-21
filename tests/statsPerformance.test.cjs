@@ -5,7 +5,7 @@ const dayjs = require('dayjs');
 const load = require('./helpers/loadTs.cjs')();
 const stats = load(path.join(__dirname, '../services/statsService.ts'));
 const { isActivityComplete } = load(
-  path.join(__dirname, '../utils/supersetUtils.ts')
+  path.join(__dirname, '../shared/supersetUtils.ts')
 );
 const { sampleChartPoints } = load(
   path.join(__dirname, '../utils/chartSampling.ts')

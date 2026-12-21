@@ -3,7 +3,7 @@ import {
   addManyToPendingSync,
   flushPendingSync,
 } from '../services/syncService';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 
 // Type guard for actions with payload
 interface ActionWithPayload<T = unknown> extends UnknownAction {
@@ -68,7 +68,10 @@ export function setSyncAuth(token: string | null, configured: boolean) {
   if (!token || !configured) clearAutoSyncTimer();
 }
 
-// Activity action types to sync
+// Activity action types to sync. 'activities/applyRemoteActivity' and
+// 'activities/applyRemoteActivities' are left out on purpose: they apply rows
+// that are already on the server (from Realtime), so uploading them would
+// only echo them back.
 const SYNC_ACTIONS = [
   'activities/addActivity',
   'activities/updateActivity',

@@ -1,7 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_URL, getApiEndpoint } from '../config/api';
+import { createSerialQueue } from '../utils/serialQueue';
 
 const LIBRARY_CACHE_KEY = 'rhythm_activity_library';
+// Serializes each read-modify-write of the cache, so a refresh and a local
+// change cannot overwrite each other. Never held across a network call.
+const withCache = createSerialQueue();
 
 export interface LibraryItem {
   id?: string;
@@ -31,9 +35,11 @@ async function cacheLibrary(items: LibraryItem[]): Promise<void> {
   }
 }
 
-// Fetch library from server and update cache
+// Fetch library from server and update cache. `shouldApply` lets a caller
+// drop a result it no longer wants (for example after sign-out started).
 export async function fetchLibrary(
-  accessToken: string
+  accessToken: string,
+  shouldApply: () => boolean = () => true
 ): Promise<LibraryItem[]> {
   if (!API_URL) {
     return getCachedLibrary();
@@ -49,9 +55,21 @@ export async function fetchLibrary(
 
     if (response.ok) {
       const data = await response.json();
-      const items = data.items || [];
-      await cacheLibrary(items);
-      return items;
+      const serverItems: LibraryItem[] = data.items || [];
+      // Keep items added on this device that have not reached the server.
+      const serverNames = new Set(
+        serverItems.map(item => item.name.toLowerCase())
+      );
+      return await withCache(async () => {
+        const localOnly = (await getCachedLibrary()).filter(
+          item =>
+            item.id?.startsWith('temp_') &&
+            !serverNames.has(item.name.toLowerCase())
+        );
+        const items = [...serverItems, ...localOnly];
+        if (shouldApply()) await cacheLibrary(items);
+        return items;
+      });
     }
   } catch (err) {
     console.error('Failed to fetch library:', err);
@@ -66,19 +84,20 @@ export async function addToLibrary(
   accessToken: string | null,
   item: LibraryItem
 ): Promise<{ success: boolean; error?: string }> {
-  // Always add to local cache first
-  const cached = await getCachedLibrary();
-  const exists = cached.some(
-    i => i.name.toLowerCase() === item.name.toLowerCase()
-  );
+  const sameName = (i: LibraryItem) =>
+    i.name.toLowerCase() === item.name.toLowerCase();
+  // Always add to local cache first, with a temporary ID
+  const tempItem = { ...item, id: `temp_${Date.now()}` };
+  const added = await withCache(async () => {
+    const cached = await getCachedLibrary();
+    if (cached.some(sameName)) return false;
+    await cacheLibrary([...cached, tempItem]);
+    return true;
+  });
 
-  if (exists) {
+  if (!added) {
     return { success: false, error: 'Item already exists in library' };
   }
-
-  // Add to cache with temporary ID
-  const tempItem = { ...item, id: `temp_${Date.now()}` };
-  await cacheLibrary([...cached, tempItem]);
 
   // If we have an access token and API URL, sync to server
   if (accessToken && API_URL) {
@@ -94,12 +113,15 @@ export async function addToLibrary(
 
       if (response.ok) {
         const data = await response.json();
-        // Update cache with server-generated ID
-        const updatedCache = cached.filter(
-          i => i.name.toLowerCase() !== item.name.toLowerCase()
-        );
-        updatedCache.push(data.item);
-        await cacheLibrary(updatedCache);
+        // Update cache with server-generated ID. Re-read it: a refresh may
+        // have changed it during the upload.
+        await withCache(async () => {
+          const updatedCache = (await getCachedLibrary()).filter(
+            i => !sameName(i)
+          );
+          updatedCache.push(data.item);
+          await cacheLibrary(updatedCache);
+        });
         return { success: true };
       } else if (response.status === 409) {
         return { success: false, error: 'Item already exists in library' };
@@ -119,9 +141,10 @@ export async function removeFromLibrary(
   itemId: string
 ): Promise<boolean> {
   // Remove from cache
-  const cached = await getCachedLibrary();
-  const updated = cached.filter(i => i.id !== itemId);
-  await cacheLibrary(updated);
+  await withCache(async () => {
+    const cached = await getCachedLibrary();
+    await cacheLibrary(cached.filter(i => i.id !== itemId));
+  });
 
   // Sync to server if possible
   if (accessToken && API_URL && !itemId.startsWith('temp_')) {
@@ -147,29 +170,46 @@ export async function updateLibraryItem(
   updates: Partial<LibraryItem>
 ): Promise<{ success: boolean; error?: string }> {
   // Update in cache
-  const cached = await getCachedLibrary();
-  const itemIndex = cached.findIndex(i => i.id === itemId);
+  const checked = await withCache(async () => {
+    const cached = await getCachedLibrary();
+    const itemIndex = cached.findIndex(i => i.id === itemId);
 
-  if (itemIndex === -1) {
-    return { success: false, error: 'Item not found in library' };
-  }
-
-  // Check for duplicate name if name is being changed
-  if (updates.name) {
-    const duplicate = cached.some(
-      i =>
-        i.id !== itemId && i.name.toLowerCase() === updates.name!.toLowerCase()
-    );
-    if (duplicate) {
-      return { success: false, error: 'An item with this name already exists' };
+    if (itemIndex === -1) {
+      return { error: 'Item not found in library' };
     }
-  }
 
-  // Store original item for potential rollback
-  const originalItem = { ...cached[itemIndex] };
-  const updatedItem = { ...cached[itemIndex], ...updates };
-  cached[itemIndex] = updatedItem;
-  await cacheLibrary(cached);
+    // Check for duplicate name if name is being changed
+    if (updates.name) {
+      const duplicate = cached.some(
+        i =>
+          i.id !== itemId &&
+          i.name.toLowerCase() === updates.name!.toLowerCase()
+      );
+      if (duplicate) {
+        return { error: 'An item with this name already exists' };
+      }
+    }
+
+    // Store original item for potential rollback
+    const originalItem = { ...cached[itemIndex] };
+    cached[itemIndex] = { ...cached[itemIndex], ...updates };
+    await cacheLibrary(cached);
+    return { originalItem };
+  });
+  if ('error' in checked) {
+    return { success: false, error: checked.error };
+  }
+  const { originalItem } = checked;
+  // Revert to the original item in the current cache, keeping any change a
+  // refresh made meanwhile.
+  const revert = () =>
+    withCache(async () => {
+      const cached = await getCachedLibrary();
+      const index = cached.findIndex(i => i.id === itemId);
+      if (index === -1) return;
+      cached[index] = originalItem;
+      await cacheLibrary(cached);
+    });
 
   // Sync to server if possible
   if (accessToken && API_URL && !itemId.startsWith('temp_')) {
@@ -188,8 +228,7 @@ export async function updateLibraryItem(
 
       if (!response.ok) {
         // Revert cache on failure
-        cached[itemIndex] = originalItem;
-        await cacheLibrary(cached);
+        await revert();
 
         const data = await response.json().catch(() => ({}));
         return { success: false, error: data.error || 'Failed to update item' };
@@ -197,8 +236,7 @@ export async function updateLibraryItem(
     } catch (err) {
       console.error('Failed to update library item:', err);
       // Revert cache on network error
-      cached[itemIndex] = originalItem;
-      await cacheLibrary(cached);
+      await revert();
       return { success: false, error: 'Network error - please try again' };
     }
   }

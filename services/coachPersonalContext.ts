@@ -1,4 +1,4 @@
-import type { Activity } from '../types/activity';
+import type { Activity } from '../shared/activity';
 import type { CoachProfile } from '../types/coachProfile';
 import type { EquipmentConfig } from './equipmentService';
 

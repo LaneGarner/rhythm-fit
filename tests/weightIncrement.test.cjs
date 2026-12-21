@@ -142,12 +142,8 @@ test('opening and confirming a weight never snaps or changes its stored value', 
       '../components/NumericWheelModal.tsx',
       {
         react: h.react,
-        'react-native': {
-          Modal: 'Modal',
-          Text: 'Text',
-          TouchableOpacity: 'Button',
-          View: 'View',
-        },
+        'react-native': { View: 'View' },
+        './PickerSheet': 'PickerSheet',
         '@react-native-picker/picker': { Picker },
         '../utils/weightIncrement': utility,
         '../theme/ThemeContext': {
@@ -175,12 +171,8 @@ test('opening and confirming a weight never snaps or changes its stored value', 
       nodes.find(node => node.type === 'Picker').props.selectedValue,
       value ?? 0
     );
-    const done = nodes.find(
-      node =>
-        node.type === 'Button' &&
-        node.children.some(child => child?.children?.includes('Done'))
-    );
-    done.props.onPress();
+    // Tapping the backdrop saves (#76).
+    nodes.find(node => node.type === 'PickerSheet').props.onSave();
     assert.equal(confirmed, value);
   }
 });
@@ -207,7 +199,13 @@ test('the increment persists and hydrates on the next app launch', async () => {
         '../utils/weightIncrement': utility,
         './AuthContext': { useAuth: () => ({ user: null, isLoading: true }) },
         '../config/api': { isBackendConfigured: () => false },
-        '../services/preferencesService': {},
+        '../services/preferencesService': {
+          subscribeToServerPreferences: () => () => {},
+          createPreferenceSaveTracker: () => ({
+            track: (_field, save) => save(),
+            isBusy: () => false,
+          }),
+        },
       }
     );
     const render = () =>

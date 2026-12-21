@@ -1,4 +1,4 @@
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 
 export interface HistoryQuery {
   exercise?: string;

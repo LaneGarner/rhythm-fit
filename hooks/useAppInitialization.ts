@@ -8,12 +8,13 @@ import {
   setActivities,
 } from '../redux/activitySlice';
 import { syncActivities } from '../services/syncService';
+import { realtimeOwnsForegroundSync } from './useRealtimeSync';
 import { initializeExercises } from '../services/exerciseService';
 import { initializeActivityTypes } from '../services/activityTypeService';
 import { fetchEquipment } from '../services/equipmentService';
 import { fetchLibrary } from '../services/libraryService';
 import { AppDispatch, RootState, store } from '../redux/store';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { loadTutorialCompleted } from '../utils/storage';
 
 const MIN_SPLASH_TIME_MS = 300;
@@ -140,6 +141,9 @@ export function useAppInitialization() {
         if (
           appStateRef.current.match(/inactive|background/) &&
           nextAppState === 'active' &&
+          // Realtime sync runs one catch-up once it is listening again, so a
+          // second full sync here would be redundant.
+          !realtimeOwnsForegroundSync() &&
           activitiesLoaded &&
           user &&
           isConfigured &&
@@ -174,5 +178,5 @@ export function useAppInitialization() {
   const isReady =
     activitiesLoaded && authReady && minTimeElapsed && tutorialReady;
 
-  return { isReady, shouldShowTutorial };
+  return { isReady, shouldShowTutorial, activitiesLoaded };
 }

@@ -5,7 +5,7 @@ import {
   addManyToPendingSync,
   flushPendingSync,
 } from '../../services/syncService';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import {
   benchPress,
   legDay,
@@ -1057,4 +1057,111 @@ it('the real queue merges by id, keeping the latest version', async () => {
   const queued = await queue();
   expect(ids(queued)).toEqual(['bench', 'run']);
   expect(queued.find(a => a.id === 'bench')?.name).toBe('New');
+});
+
+// Rows from Supabase Realtime are already on the server. Applying one must
+// never upload it again, stamp a new time, or repair a superset.
+describe('applyRemoteActivity', () => {
+  const NEWER = '2026-03-04T00:00:00.000Z';
+  async function expectNothingQueued() {
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(addMany).not.toHaveBeenCalled();
+    expect(await queue()).toEqual([]);
+    expect(flush).not.toHaveBeenCalled();
+  }
+
+  it('queues nothing for a newer remote row', async () => {
+    const store = signedInStore([benchPress()]);
+    store.dispatch(
+      slice.applyRemoteActivity({
+        ...benchPress(),
+        completed: true,
+        updated_at: NEWER,
+      })
+    );
+    expect(store.getState().activities.data[0]).toMatchObject({
+      completed: true,
+      updated_at: NEWER,
+    });
+    await expectNothingQueued();
+  });
+
+  it('queues nothing for an inserted or deleted remote row', async () => {
+    const store = signedInStore([benchPress()]);
+    store.dispatch(
+      slice.applyRemoteActivity({ ...legDay(), updated_at: NEWER })
+    );
+    store.dispatch(
+      slice.applyRemoteActivity({
+        ...benchPress(),
+        updated_at: NEWER,
+        deleted_at: NEWER,
+      })
+    );
+    expect(ids(store.getState().activities.data)).toEqual(['legs']);
+    await expectNothingQueued();
+  });
+
+  it('queues nothing when a remote row moves a member out of a pair', async () => {
+    const [row, curl] = supersetPair();
+    const store = signedInStore([row, curl]);
+    // Another client dissolved the pair; the server sends null superset
+    // columns for the row that left.
+    store.dispatch(
+      slice.applyRemoteActivity({
+        ...row,
+        supersetId: null,
+        supersetPosition: null,
+        updated_at: NEWER,
+      } as unknown as Queued)
+    );
+    expect(store.getState().activities.data[1]).toBe(curl);
+    await expectNothingQueued();
+  });
+
+  it('queues nothing when a remote row joins a superset', async () => {
+    const store = signedInStore([benchPress(), ...supersetPair()]);
+    store.dispatch(
+      slice.applyRemoteActivity({
+        ...benchPress(),
+        supersetId: SUPERSET_ID,
+        supersetPosition: 3,
+        updated_at: NEWER,
+      })
+    );
+    await expectNothingQueued();
+  });
+
+  it('queues nothing for a batch of remote rows', async () => {
+    const store = signedInStore([benchPress(), ...supersetPair()]);
+    const [row] = supersetPair();
+    store.dispatch(
+      slice.applyRemoteActivities([
+        { ...benchPress(), completed: true, updated_at: NEWER },
+        { ...row, supersetId: 'other', supersetPosition: 1, updated_at: NEWER },
+        { ...legDay(), updated_at: NEWER },
+      ])
+    );
+    await expectNothingQueued();
+  });
+
+  it('a later local superset edit queues only what that edit changed', async () => {
+    const store = signedInStore([benchPress(), ...supersetPair()]);
+    store.dispatch(
+      slice.applyRemoteActivity({
+        ...benchPress(),
+        name: 'Remote name',
+        updated_at: NEWER,
+      })
+    );
+    store.dispatch(
+      slice.swapSupersetOrder({
+        supersetId: SUPERSET_ID,
+        id1: 'row',
+        id2: 'curl',
+      })
+    );
+    expect(addMany).toHaveBeenCalledTimes(1);
+    expect(batchIds().sort()).toEqual(['curl', 'row']);
+  });
 });

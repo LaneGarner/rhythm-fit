@@ -67,6 +67,8 @@ export default function SettingsScreen({ navigation }: any) {
     setFirstDayOfWeek,
     autoRestTimer,
     setAutoRestTimer,
+    autoAdvanceSets,
+    setAutoAdvanceSets,
     timerVibration,
     setTimerVibration,
     timerSound,
@@ -223,7 +225,20 @@ export default function SettingsScreen({ navigation }: any) {
     await clearUserData();
     dispatch(clearAllActivities());
     pendingSignOutRef.current = true;
-    await signOut();
+    let failed: boolean;
+    try {
+      failed = (await signOut()).error !== null;
+    } catch {
+      failed = true;
+    }
+    if (failed) {
+      // Still signed in. Local data was cleared; sync restarts and refills it.
+      pendingSignOutRef.current = false;
+      Alert.alert(
+        'Couldn’t sign out',
+        'Check your connection and try again. Your workouts will reload.'
+      );
+    }
   };
 
   const handleLogout = () => {
@@ -919,6 +934,44 @@ export default function SettingsScreen({ navigation }: any) {
             <Switch
               value={autoRestTimer}
               onValueChange={setAutoRestTimer}
+              trackColor={{
+                false: colors.toggleTrack,
+                true: colors.primary.main,
+              }}
+              thumbColor="#ffffff"
+            />
+          </TouchableOpacity>
+          <View
+            style={{
+              height: 0.5,
+              backgroundColor: colors.border,
+              marginLeft: 16,
+            }}
+          />
+          {/* Auto-advance timed sets */}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            className="flex-row items-center justify-between p-4"
+            onPress={() => setAutoAdvanceSets(!autoAdvanceSets)}
+            accessibilityRole="switch"
+            accessibilityLabel="Complete timed sets automatically"
+            accessibilityState={{ checked: autoAdvanceSets }}
+          >
+            <View className="flex-1 mr-3">
+              <Text className="text-base" style={{ color: colors.text }}>
+                Complete Timed Sets Automatically
+              </Text>
+              <Text
+                className="text-sm mt-1"
+                style={{ color: colors.textSecondary }}
+              >
+                Mark a timed set done and move to the next set when its timer
+                finishes.
+              </Text>
+            </View>
+            <Switch
+              value={autoAdvanceSets}
+              onValueChange={setAutoAdvanceSets}
               trackColor={{
                 false: colors.toggleTrack,
                 true: colors.primary.main,

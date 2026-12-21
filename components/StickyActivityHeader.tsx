@@ -1,7 +1,7 @@
 import React from 'react';
 import { Animated, Text, View, LayoutChangeEvent } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 
 interface StickyActivityHeaderProps {
   activityType?: string | null;

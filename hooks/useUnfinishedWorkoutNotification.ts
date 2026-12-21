@@ -7,7 +7,7 @@ import {
   scheduleUnfinishedWorkout,
 } from '../services/notifications';
 import { store } from '../redux/store';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 
 // Shared execution reminder lifecycle for one or several activities.
 export function useUnfinishedWorkoutNotifications(activities: Activity[]) {

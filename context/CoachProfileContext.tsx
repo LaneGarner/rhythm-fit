@@ -3,11 +3,14 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import { isBackendConfigured } from '../config/api';
 import {
+  createPreferenceSaveTracker,
   fetchPreferences,
+  subscribeToServerPreferences,
   updatePreferences,
 } from '../services/preferencesService';
 import { CoachProfile } from '../types/coachProfile';
@@ -103,32 +106,73 @@ export const CoachProfileProvider: React.FC<{ children: React.ReactNode }> = ({
     load();
   }, [isAuthenticated, authLoading, getAccessToken]);
 
-  const handleSetCoachProfile = useCallback(
-    async (profile: CoachProfile | null) => {
-      setCoachProfileState(profile);
-      await saveCoachProfile(profile);
-
-      if (isAuthenticated) {
-        const token = getAccessToken();
-        if (token) {
-          await updatePreferences(token, { coachProfile: profile });
+  // Apply a profile refreshed after launch (a Realtime profile change).
+  // Like the launch load, a server without onboarding never replaces
+  // onboarding data on this device. Unlike it, never upload anything here,
+  // and keep a field whose local save is in flight or landed after the
+  // refresh was requested.
+  const saves = useRef(
+    createPreferenceSaveTracker<'coachProfile' | 'hasCompletedOnboarding'>()
+  ).current;
+  useEffect(
+    () =>
+      subscribeToServerPreferences(
+        (serverPrefs, { requestedAt, isCurrent }) => {
+          (async () => {
+            if (!serverPrefs.hasCompletedOnboarding) {
+              const [localProfile, localCompleted] = await Promise.all([
+                loadCoachProfile(),
+                loadOnboardingCompleted(),
+              ]);
+              if (localCompleted || localProfile) return;
+              // Sign-out may have started while local storage was read.
+              if (!isCurrent()) return;
+            }
+            if (!saves.isBusy('coachProfile', requestedAt)) {
+              setCoachProfileState(serverPrefs.coachProfile);
+              saveCoachProfile(serverPrefs.coachProfile).catch(console.warn);
+            }
+            if (!saves.isBusy('hasCompletedOnboarding', requestedAt)) {
+              setHasCompletedOnboarding(serverPrefs.hasCompletedOnboarding);
+              saveOnboardingCompleted(serverPrefs.hasCompletedOnboarding).catch(
+                console.warn
+              );
+            }
+          })().catch(console.warn);
         }
-      }
-    },
-    [isAuthenticated, getAccessToken]
+      ),
+    [saves]
   );
 
-  const markOnboardingComplete = useCallback(async () => {
-    setHasCompletedOnboarding(true);
-    await saveOnboardingCompleted(true);
+  const handleSetCoachProfile = useCallback(
+    (profile: CoachProfile | null) =>
+      saves.track('coachProfile', async () => {
+        setCoachProfileState(profile);
+        await saveCoachProfile(profile);
 
-    if (isAuthenticated) {
-      const token = getAccessToken();
-      if (token) {
-        await updatePreferences(token, { hasCompletedOnboarding: true });
-      }
-    }
-  }, [isAuthenticated, getAccessToken]);
+        // Signed out there is nothing to upload; signed in without a
+        // token the server copy was not updated.
+        if (!isAuthenticated) return true;
+        const token = getAccessToken();
+        if (!token) return false;
+        return updatePreferences(token, { coachProfile: profile });
+      }),
+    [isAuthenticated, getAccessToken, saves]
+  );
+
+  const markOnboardingComplete = useCallback(
+    () =>
+      saves.track('hasCompletedOnboarding', async () => {
+        setHasCompletedOnboarding(true);
+        await saveOnboardingCompleted(true);
+
+        if (!isAuthenticated) return true;
+        const token = getAccessToken();
+        if (!token) return false;
+        return updatePreferences(token, { hasCompletedOnboarding: true });
+      }),
+    [isAuthenticated, getAccessToken, saves]
+  );
 
   const deferOnboarding = useCallback(async () => {
     setOnboardingDeferred(true);

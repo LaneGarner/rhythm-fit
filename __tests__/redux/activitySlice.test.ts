@@ -3,6 +3,8 @@ import reducer, {
   addActivity,
   addToSuperset,
   applyCoachCalendarPatch,
+  applyRemoteActivities,
+  applyRemoteActivity,
   batchUpdateActivities,
   breakSuperset,
   clearAllActivities,
@@ -18,7 +20,7 @@ import reducer, {
   swapSupersetOrder,
   updateActivity,
 } from '../../redux/activitySlice';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 import {
   benchPress,
   legDay,
@@ -654,5 +656,201 @@ describe('loadActivitiesFromStorage', () => {
         error: {},
       })
     ).toMatchObject({ error: 'Failed to load activities' });
+  });
+});
+
+describe('applyRemoteActivity', () => {
+  const OLDER = '2026-02-01T00:00:00.000Z';
+  const NEWER = '2026-03-02T00:00:00.000Z';
+  const remote = (
+    activity: Activity,
+    updated_at: string,
+    deleted_at?: string
+  ) => ({ ...activity, updated_at, ...(deleted_at ? { deleted_at } : {}) });
+
+  it('replaces the local copy with a newer remote row', () => {
+    const state = stateWith([benchPress(), morningRun()]);
+    const row = remote({ ...benchPress(), completed: true }, NEWER);
+    const next = reducer(state, applyRemoteActivity(row));
+    expect(byId(next, 'bench')).toEqual({ ...benchPress(), ...row });
+    expect(next.data.map(a => a.id)).toEqual(['bench', 'run']);
+    expect(byId(next, 'run')).toBe(state.data[1]);
+  });
+
+  it('keeps the remote updated_at instead of stamping the current time', () => {
+    const next = reducer(
+      stateWith([benchPress()]),
+      applyRemoteActivity(remote({ ...benchPress(), name: 'Remote' }, NEWER))
+    );
+    expect(byId(next, 'bench')?.updated_at).toBe(NEWER);
+  });
+
+  it('ignores a row with the same updated_at and keeps the same state', () => {
+    const state = stateWith([benchPress()]);
+    const echo = remote({ ...benchPress(), name: 'Echo' }, SEED_TIMESTAMP);
+    expect(reducer(state, applyRemoteActivity(echo))).toBe(state);
+  });
+
+  it('ignores an older row and keeps the same state', () => {
+    const state = stateWith([benchPress()]);
+    const stale = remote({ ...benchPress(), name: 'Stale' }, OLDER);
+    expect(reducer(state, applyRemoteActivity(stale))).toBe(state);
+  });
+
+  it('inserts an unknown live activity', () => {
+    const next = reducer(
+      stateWith([benchPress()]),
+      applyRemoteActivity(remote(legDay(), NEWER))
+    );
+    expect(next.data.map(a => a.id)).toEqual(['bench', 'legs']);
+    expect(byId(next, 'legs')).toEqual({ ...legDay(), updated_at: NEWER });
+  });
+
+  it('removes the local copy when a newer remote row is deleted', () => {
+    const next = reducer(
+      stateWith([benchPress(), morningRun()]),
+      applyRemoteActivity(remote(benchPress(), NEWER, NEWER))
+    );
+    expect(next.data.map(a => a.id)).toEqual(['run']);
+  });
+
+  it('ignores an older tombstone and keeps the same state', () => {
+    const state = stateWith([benchPress()]);
+    expect(
+      reducer(state, applyRemoteActivity(remote(benchPress(), OLDER, OLDER)))
+    ).toBe(state);
+  });
+
+  it('does nothing for a tombstone of an unknown activity', () => {
+    const state = stateWith([benchPress()]);
+    expect(
+      reducer(state, applyRemoteActivity(remote(legDay(), NEWER, NEWER)))
+    ).toBe(state);
+  });
+
+  it('applies a remote row over a local copy without updated_at', () => {
+    const { updated_at: _, ...unstamped } = benchPress();
+    const next = reducer(
+      stateWith([unstamped]),
+      applyRemoteActivity(remote({ ...benchPress(), name: 'Remote' }, OLDER))
+    );
+    expect(byId(next, 'bench')).toMatchObject({
+      name: 'Remote',
+      updated_at: OLDER,
+    });
+  });
+
+  it('does not store the deleted_at field of a live row', () => {
+    const live = { ...benchPress(), updated_at: NEWER, deleted_at: undefined };
+    const next = reducer(stateWith([]), applyRemoteActivity(live));
+    expect(byId(next, 'bench')).not.toHaveProperty('deleted_at');
+  });
+
+  // The sync middleware stamps the uploaded copy with its own clock read,
+  // so this device's echo is often a few ms newer than the local copy.
+  it('ignores a newer row with the same content and keeps the same state', () => {
+    const state = stateWith([benchPress()]);
+    const echo = {
+      ...benchPress(),
+      updated_at: NEWER,
+      notes: null,
+      recurring: null,
+      supersetId: null,
+      supersetPosition: null,
+      trackingFields: null,
+    } as unknown as Activity & { updated_at: string };
+    expect(reducer(state, applyRemoteActivity(echo))).toBe(state);
+  });
+
+  it('ignores fields the server does not store when comparing content', () => {
+    const local = {
+      ...benchPress(),
+      restTimerEnabled: true,
+      workoutLocation: 'indoor' as const,
+    };
+    const state = stateWith([local]);
+    expect(
+      reducer(state, applyRemoteActivity(remote(benchPress(), NEWER)))
+    ).toBe(state);
+  });
+
+  it('keeps fields the server does not store when a remote row replaces the local copy', () => {
+    const local = {
+      ...benchPress(),
+      notes: 'Local note',
+      restTimerEnabled: false,
+      workoutLocation: 'outdoor' as const,
+    };
+    const row = {
+      ...remote({ ...benchPress(), name: 'Remote' }, NEWER),
+      notes: null,
+    } as unknown as Activity & { updated_at: string };
+    const next = reducer(stateWith([local]), applyRemoteActivity(row));
+    expect(byId(next, 'bench')).toEqual({
+      ...row,
+      restTimerEnabled: false,
+      workoutLocation: 'outdoor',
+    });
+  });
+
+  it('applies a newer row that differs only inside a set', () => {
+    const sets = benchPress().sets!.map((set, index) =>
+      index === 1 ? { ...set, completed: true } : set
+    );
+    const next = reducer(
+      stateWith([benchPress()]),
+      applyRemoteActivity(remote({ ...benchPress(), sets }, NEWER))
+    );
+    expect(byId(next, 'bench')?.sets).toEqual(sets);
+  });
+
+  it('does not repair supersets the remote row left', () => {
+    const [row, curl] = supersetPair();
+    const moved = remote(
+      { ...row, supersetId: 'other', supersetPosition: 1 },
+      NEWER
+    );
+    const next = reducer(stateWith([row, curl]), applyRemoteActivity(moved));
+    // The other client's edit to curl arrives as its own row.
+    expect(byId(next, 'curl')).toBe(curl);
+  });
+});
+
+describe('applyRemoteActivities', () => {
+  const NEWER = '2026-03-02T00:00:00.000Z';
+
+  it('applies each row with the applyRemoteActivity rules', () => {
+    const state = stateWith([benchPress(), morningRun()]);
+    const next = reducer(
+      state,
+      applyRemoteActivities([
+        { ...benchPress(), name: 'Remote', updated_at: NEWER },
+        {
+          ...morningRun(),
+          name: 'Stale',
+          updated_at: '2026-01-01T00:00:00.000Z',
+        },
+        { ...legDay(), updated_at: NEWER },
+        { ...morningRun(), updated_at: NEWER, deleted_at: NEWER },
+      ])
+    );
+    expect(next.data.map(a => [a.id, a.name])).toEqual([
+      ['bench', 'Remote'],
+      ['legs', 'Back Squat'],
+    ]);
+  });
+
+  it('keeps the same state when no row changes anything', () => {
+    const state = stateWith([benchPress()]);
+    expect(
+      reducer(
+        state,
+        applyRemoteActivities([
+          { ...benchPress(), updated_at: SEED_TIMESTAMP },
+          { ...benchPress(), updated_at: NEWER },
+          { ...legDay(), updated_at: NEWER, deleted_at: NEWER },
+        ])
+      )
+    ).toBe(state);
   });
 });

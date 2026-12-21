@@ -5,7 +5,7 @@ import dayjs from 'dayjs';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { useWorkoutSession } from '../context/WorkoutSessionContext';
 import ActivityForm, { ActivityFormHandle } from '../components/ActivityForm';
 import {
@@ -17,19 +17,20 @@ import {
 } from '../redux/activitySlice';
 import { RootState } from '../redux/store';
 import { useTheme } from '../theme/ThemeContext';
-import { Activity, RecurringConfig } from '../types/activity';
+import { Activity, RecurringConfig } from '../shared/activity';
 import {
   generateSupersetId,
   getNextSupersetPosition,
   getSupersetActivities,
   getSupersetLabel,
-} from '../utils/supersetUtils';
+} from '../shared/supersetUtils';
 
 dayjs.extend(isSameOrAfter);
 
 export default function EditActivityScreen({ navigation, route }: any) {
   const { activityId, supersetId: paramSupersetId } = route.params;
   const dispatch = useDispatch();
+  const reduxStore = useStore<RootState>();
   const sessionControls = useWorkoutSession();
   const { colorScheme, colors } = useTheme();
   const isDark = colorScheme === 'dark';
@@ -52,6 +53,8 @@ export default function EditActivityScreen({ navigation, route }: any) {
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [formKey, setFormKey] = useState(0);
   const formRef = useRef<ActivityFormHandle>(null);
+  // Hides the header's Cancel and Save while a form picker sheet is open.
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   // Get current superset activities from Redux (live)
   const supersetActivitiesFromRedux = useMemo(() => {
@@ -81,7 +84,21 @@ export default function EditActivityScreen({ navigation, route }: any) {
 
   const finishEditing = useCallback(() => {
     const current = sessionControls.current;
-    if (current && current.id !== (resolvedSupersetId || activityId)) {
+    // Read the latest activities: a save may have just split this superset.
+    const exists =
+      current &&
+      reduxStore
+        .getState()
+        .activities.data.some(a =>
+          current.route === 'SupersetExecution'
+            ? a.supersetId === current.params.supersetId
+            : a.id === current.params.activityId
+        );
+    if (
+      current &&
+      exists &&
+      current.id !== (resolvedSupersetId || activityId)
+    ) {
       navigation.popTo('Main', {
         screen: 'Weekly',
         params: { screen: current.route, params: current.params },
@@ -89,7 +106,13 @@ export default function EditActivityScreen({ navigation, route }: any) {
     } else {
       navigation.goBack();
     }
-  }, [navigation, sessionControls.current, resolvedSupersetId, activityId]);
+  }, [
+    navigation,
+    sessionControls.current,
+    reduxStore,
+    resolvedSupersetId,
+    activityId,
+  ]);
 
   // ── Single activity helpers (unchanged from original) ──
 
@@ -287,6 +310,8 @@ export default function EditActivityScreen({ navigation, route }: any) {
   }, [snapshotCurrentForm]);
 
   const handleSupersetSaveAll = useCallback(async () => {
+    // Invalid typed set values show inline in the form and block saving.
+    if (formRef.current && !formRef.current.validateSets()) return;
     const snapshot = snapshotCurrentForm();
     const merged = new Map(editedActivities);
     if (snapshot) {
@@ -580,10 +605,14 @@ export default function EditActivityScreen({ navigation, route }: any) {
       <AppHeader
         clearsTopTabBar
         leftAction={
-          <HeaderButton label="Cancel" onPress={handleSupersetCancel} />
+          pickerOpen ? undefined : (
+            <HeaderButton label="Cancel" onPress={handleSupersetCancel} />
+          )
         }
         rightAction={
-          <HeaderButton label="Save" onPress={handleSupersetSaveAll} />
+          pickerOpen ? undefined : (
+            <HeaderButton label="Save" onPress={handleSupersetSaveAll} />
+          )
         }
       >
         <Text
@@ -767,6 +796,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
             hideHeader
             hideDate
             hideRecurring
+            onPickerOpenChange={setPickerOpen}
           />
         ) : currentActivity ? (
           <ActivityForm
@@ -781,6 +811,7 @@ export default function EditActivityScreen({ navigation, route }: any) {
             hideHeader
             hideDate
             hideRecurring
+            onPickerOpenChange={setPickerOpen}
           />
         ) : null}
       </View>

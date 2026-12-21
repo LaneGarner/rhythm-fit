@@ -1,4 +1,4 @@
-export type WeekStartDay = 0 | 1; // 0 = Sunday, 1 = Monday
+import { WeekStartDay } from '../shared/dateUtils';
 
 export interface NotificationSettings {
   enabled: boolean;

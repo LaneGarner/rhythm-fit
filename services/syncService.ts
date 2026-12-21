@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_URL, getApiEndpoint } from '../config/api';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { saveActivities } from '../utils/storage';
 
 const LAST_SYNC_KEY = 'rhythm_last_sync_time';
@@ -121,6 +121,58 @@ async function getPendingActivities(): Promise<SyncableActivity[]> {
   return withPendingQueueLock(readPendingActivities);
 }
 
+// Activities deleted on this device in this session, with the deletion time.
+// A remote row that is not newer (for example a late echo of an earlier edit)
+// must not bring them back once the tombstone has left the queue.
+const localDeletions = new Map<string, number>();
+
+/** Changes with each sign-out (clearSyncData); work from before is stale. */
+export function getSyncGeneration(): number {
+  return syncGeneration;
+}
+
+/**
+ * Splits remote rows (from Realtime) into those this device may apply and
+ * the ids it must skip for now. Rows whose activity has a queued upload are
+ * skipped (`pendingIds`): that upload and a later sync resolve them. Rows not
+ * newer than a deletion made on this device are dropped. Reads the queue
+ * once, under the queue lock, which serves callers in call order, so an
+ * enqueue the sync middleware started earlier (during dispatch) is seen.
+ */
+export async function filterRemoteActivities<
+  T extends { id: string; updated_at: string },
+>(rows: T[]): Promise<{ apply: T[]; pendingIds: string[] }> {
+  const pending = new Set(
+    (await getPendingActivities()).map(activity => activity.id)
+  );
+  const apply: T[] = [];
+  const pendingIds: string[] = [];
+  for (const row of rows) {
+    if (pending.has(row.id)) {
+      pendingIds.push(row.id);
+      continue;
+    }
+    const deletedAt = localDeletions.get(row.id);
+    if (deletedAt === undefined || Date.parse(row.updated_at) > deletedAt) {
+      apply.push(row);
+    }
+  }
+  return { apply, pendingIds };
+}
+
+const pendingPushListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` each time an upload of the pending queue finishes,
+ * whether or not it succeeded. Returns the unsubscribe function.
+ */
+export function onPendingPushSettled(listener: () => void): () => void {
+  pendingPushListeners.add(listener);
+  return () => {
+    pendingPushListeners.delete(listener);
+  };
+}
+
 async function backfillPendingActivities(
   localActivities: Activity[],
   userId: string,
@@ -181,6 +233,13 @@ export async function addToPendingSync(
 export async function addManyToPendingSync(
   activities: SyncableActivity[]
 ): Promise<void> {
+  for (const activity of activities) {
+    if (activity.deleted_at) {
+      localDeletions.set(activity.id, Date.parse(activity.deleted_at));
+    } else {
+      localDeletions.delete(activity.id);
+    }
+  }
   await withPendingQueueLock(async () => {
     const pending = await readPendingActivities();
     const byId = new Map(pending.map(activity => [activity.id, activity]));
@@ -284,6 +343,7 @@ function pushPendingActivities(
 
   const operation = performPendingPush(accessToken).finally(() => {
     if (activePendingPush === operation) activePendingPush = null;
+    for (const listener of pendingPushListeners) listener();
   });
   activePendingPush = operation;
   return operation;
@@ -368,6 +428,15 @@ export function syncActivities(
   });
   activeHistorySync = operation;
   return operation;
+}
+
+/**
+ * Resolves once the history sync running now, if any, has settled (failed or
+ * not). A sync that started earlier may have downloaded before a change that
+ * a caller needs, so the caller can wait and then start a fresh one.
+ */
+export async function waitForActiveHistorySync(): Promise<void> {
+  await activeHistorySync?.catch(() => {});
 }
 
 async function performHistorySync(
@@ -511,6 +580,7 @@ export async function flushPendingSync(accessToken: string): Promise<boolean> {
 // Clear all sync data (call on logout)
 export async function clearSyncData(): Promise<void> {
   syncGeneration++;
+  localDeletions.clear();
   activeHistorySync = null;
   activePendingPush = null;
   for (const controller of requests) controller.abort();

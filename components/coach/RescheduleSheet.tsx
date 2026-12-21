@@ -7,7 +7,7 @@ import { useWeekBoundaries } from '../../hooks/useWeekBoundaries';
 import { batchUpdateActivities } from '../../redux/activitySlice';
 import { AppDispatch, RootState } from '../../redux/store';
 import { useTheme } from '../../theme/ThemeContext';
-import { Activity } from '../../types/activity';
+import { Activity } from '../../shared/activity';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
 

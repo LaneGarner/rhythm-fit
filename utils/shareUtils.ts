@@ -3,7 +3,7 @@ import {
   DEFAULT_TRACKING_FIELDS,
   SetData,
   TrackingField,
-} from '../types/activity';
+} from '../shared/activity';
 import { secondsToTimeString } from './timeFormat';
 
 export function formatSetCompact(

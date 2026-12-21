@@ -30,10 +30,22 @@ import { useTheme } from '../theme/ThemeContext';
 import { useWeekContext } from '../WeekContext';
 import {
   groupActivitiesWithSupersets,
+  getSupersetNames,
   isActivityComplete,
   isSupersetComplete,
   ActivityGroup,
-} from '../utils/supersetUtils';
+} from '../shared/supersetUtils';
+import {
+  copyDayActivities,
+  getActivitiesForDate as getActivitiesForDateIn,
+  getCompletionSummary,
+  splitByCompletion,
+} from '../shared/dayActivities';
+import {
+  formatWeekDateRange,
+  getWeekDays as getWeekDaysFrom,
+  getWeekLabel,
+} from '../shared/dateUtils';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { useTabBarInset } from '../hooks/useTabBarInset';
 
@@ -76,43 +88,11 @@ export default function WeeklyScreen({ navigation }: any) {
   const currentDayRef = useRef<View>(null);
   const slideAnim = useRef(new Animated.Value(0)).current;
 
-  const getWeekDays = (offset: number = 0) => {
-    const days = [];
-    const today = dayjs();
-    const weekStart = getWeekStartByOffset(offset);
+  const getWeekDays = (offset: number = 0) =>
+    getWeekDaysFrom(getWeekStartByOffset(offset));
 
-    for (let i = 0; i < 7; i++) {
-      const date = weekStart.add(i, 'day');
-      days.push({
-        date: date.format('YYYY-MM-DD'),
-        dayName: date.format('ddd'),
-        dayNumber: date.format('D'),
-        isToday: date.isSame(today, 'day'),
-      });
-    }
-    return days;
-  };
-
-  const getWeekDateRange = (offset: number = 0) => {
-    const weekStart = getWeekStartByOffset(offset);
-    const weekEnd = weekStart.add(6, 'day');
-
-    // If both dates are in the same month
-    if (weekStart.month() === weekEnd.month()) {
-      return `${weekStart.format('MMMM')} ${weekStart.format('D')}-${weekEnd.format('D')}, ${weekStart.format('YYYY')}`;
-    } else {
-      // If dates span different months
-      return `${weekStart.format('MMM D')}-${weekEnd.format('MMM D')}, ${weekStart.format('YYYY')}`;
-    }
-  };
-
-  const getWeekLabel = (offset: number) => {
-    if (offset === 0) return 'This Week';
-    if (offset === -1) return 'Last Week';
-    if (offset === 1) return 'Next Week';
-    if (offset < 0) return `${Math.abs(offset)} Weeks Ago`;
-    return `In ${offset} Week${offset > 1 ? 's' : ''}`;
-  };
+  const getWeekDateRange = (offset: number = 0) =>
+    formatWeekDateRange(getWeekStartByOffset(offset));
 
   const navigateWeek = (direction: 'prev' | 'next', animated = false) => {
     const newOffset =
@@ -326,30 +306,8 @@ export default function WeeklyScreen({ navigation }: any) {
     }
   };
 
-  const getActivitiesForDate = (date: string) => {
-    return activities
-      .filter(activity => activity.date === date)
-      .sort((a, b) => {
-        // Primary: Use custom order if available
-        const orderA = a.order ?? Number.MAX_SAFE_INTEGER;
-        const orderB = b.order ?? Number.MAX_SAFE_INTEGER;
-        if (orderA !== orderB) {
-          return orderA - orderB;
-        }
-        // Secondary: By ID (timestamp-based, older first)
-        return a.id.localeCompare(b.id);
-      });
-  };
-
-  const getWeekDates = (offset: number = 0) => {
-    const days = getWeekDays(offset);
-    return days.map(day => day.date);
-  };
-
-  const getWeekActivities = (offset: number = 0) => {
-    const weekDates = getWeekDates(offset);
-    return activities.filter(activity => weekDates.includes(activity.date));
-  };
+  const getActivitiesForDate = (date: string) =>
+    getActivitiesForDateIn(activities, date);
 
   const handleClearActivitiesForDate = async (date: string) => {
     dispatch(deleteActivitiesForDate(date));
@@ -371,37 +329,10 @@ export default function WeeklyScreen({ navigation }: any) {
     const targetDateStr = dayjs(copyTargetDate).format('YYYY-MM-DD');
     const targetDateFormatted = dayjs(copyTargetDate).format('dddd, MMMM D');
 
-    // Generate new superset IDs for copied supersets
-    const supersetIdMap = new Map<string, string>();
-
-    // Copy each activity with a new ID and mark as incomplete
-    for (let i = 0; i < sourceActivities.length; i++) {
-      const activity = sourceActivities[i];
-
-      // Generate new superset ID if this activity is in a superset
-      let newSupersetId = undefined;
-      if (activity.supersetId) {
-        if (!supersetIdMap.has(activity.supersetId)) {
-          supersetIdMap.set(
-            activity.supersetId,
-            `superset-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
-          );
-        }
-        newSupersetId = supersetIdMap.get(activity.supersetId);
-      }
-
-      const newActivity = {
-        ...activity,
-        id: `${Date.now()}-${i}-${Math.random().toString(36).substr(2, 9)}`,
-        date: targetDateStr,
-        completed: false,
-        supersetId: newSupersetId,
-        // Reset sets to incomplete if they exist
-        sets: activity.sets?.map(set => ({ ...set, completed: false })),
-      };
-
-      dispatch(addActivity(newActivity));
-    }
+    // New ids (and superset ids), sets reset to incomplete
+    copyDayActivities(sourceActivities, targetDateStr).forEach(newActivity =>
+      dispatch(addActivity(newActivity))
+    );
 
     setIsCopying(false);
     setShowCopyModal(false);
@@ -426,12 +357,8 @@ export default function WeeklyScreen({ navigation }: any) {
     const activityText = activityCount === 1 ? 'activity' : 'activities';
 
     // Count incomplete and complete activities for this specific day
-    const incompleteActivities = dayActivities.filter(
-      activity => !isActivityComplete(activity)
-    );
-    const completeActivities = dayActivities.filter(activity =>
-      isActivityComplete(activity)
-    );
+    const { incomplete: incompleteActivities, complete: completeActivities } =
+      splitByCompletion(dayActivities);
 
     if (Platform.OS === 'ios') {
       const options = ['Cancel'];
@@ -770,11 +697,8 @@ export default function WeeklyScreen({ navigation }: any) {
           >
             {weekDays.map((day, index) => {
               const dayActivities = getActivitiesForDate(day.date);
-              const allCompleted =
-                dayActivities.length > 0 &&
-                dayActivities.every(isActivityComplete);
-              const completedCount =
-                dayActivities.filter(isActivityComplete).length;
+              const { allCompleted, completed: completedCount } =
+                getCompletionSummary(dayActivities);
               return (
                 <TouchableOpacity
                   key={day.date}
@@ -851,9 +775,7 @@ export default function WeeklyScreen({ navigation }: any) {
                                   className="flex-1"
                                   numberOfLines={1}
                                 >
-                                  {group.activities
-                                    .map(a => a.name || a.type)
-                                    .join(' → ')}
+                                  {getSupersetNames(group.activities)}
                                 </Text>
                                 {supersetComplete ? (
                                   <Ionicons

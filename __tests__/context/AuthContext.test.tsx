@@ -209,6 +209,49 @@ describe('sign out', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     await expect(result.current.signOut()).rejects.toThrow('offline');
   });
+
+  // supabase-js returns (does not throw) most sign-out errors and then keeps
+  // the session. Sign-out has already cleared sync state by then, so sync
+  // users need to know the user stayed signed in.
+  it('returns a sign-out error, keeps the user, and counts the failure', async () => {
+    const session = makeSession();
+    auth.getSession.mockResolvedValue({ data: { session }, error: null });
+    const error = makeAuthError('Network request failed');
+    auth.signOut.mockResolvedValue({ error });
+
+    const { result } = renderAuth();
+    await waitFor(() => expect(result.current.user).not.toBeNull());
+    expect(result.current.failedSignOuts).toBe(0);
+    let returned: unknown;
+    await act(async () => {
+      returned = await result.current.signOut();
+    });
+    expect(returned).toEqual({ error });
+    expect(result.current.user).toEqual(testUser);
+    expect(result.current.failedSignOuts).toBe(1);
+  });
+
+  it('counts a thrown sign-out failure too', async () => {
+    const session = makeSession();
+    auth.getSession.mockResolvedValue({ data: { session }, error: null });
+    auth.signOut.mockRejectedValue(new Error('offline'));
+    const { result } = renderAuth();
+    await waitFor(() => expect(result.current.user).not.toBeNull());
+    await act(async () => {
+      await expect(result.current.signOut()).rejects.toThrow('offline');
+    });
+    expect(result.current.failedSignOuts).toBe(1);
+  });
+
+  it('does not count a successful sign-out', async () => {
+    auth.signOut.mockResolvedValue({ error: null });
+    const { result } = renderAuth();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.failedSignOuts).toBe(0);
+  });
 });
 
 describe('password reset and token refresh', () => {

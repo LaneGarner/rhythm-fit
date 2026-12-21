@@ -18,7 +18,7 @@ import {
 import { useSelector } from 'react-redux';
 import { RootState } from '../redux/store';
 import { useWorkoutSession } from '../context/WorkoutSessionContext';
-import { buildSessionItems, nextSessionIndex } from '../utils/workoutSession';
+import { buildSessionItems, nextSessionIndex } from '../shared/workoutSession';
 import { watchWorkout, type WatchWorkoutType } from '../modules/watch-workout';
 import { useTheme } from '../theme/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

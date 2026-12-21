@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import HeaderButton from '../components/HeaderButton';
+import InlineError from '../components/InlineError';
 import PlateIcon from '../components/PlateIcon';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -27,7 +28,16 @@ import {
   setSelectedBarbell,
   updatePlateCount,
 } from '../services/equipmentService';
+import { parseNumberInput } from '../shared/inputValidation';
 import { useTheme } from '../theme/ThemeContext';
+
+// Inline errors. `form` holds a failed save; the rest belong to a field.
+type FormErrors = {
+  name?: string;
+  weight?: string;
+  count?: string;
+  form?: string;
+};
 
 export default function EquipmentScreen({ navigation }: any) {
   const { colorScheme, colors } = useTheme();
@@ -48,6 +58,49 @@ export default function EquipmentScreen({ navigation }: any) {
   const [newPlateWeight, setNewPlateWeight] = useState('');
   const [addAsPair, setAddAsPair] = useState(true);
   const [editPlateCount, setEditPlateCount] = useState('');
+
+  const [formErrors, setFormErrors] = useState<FormErrors>({});
+  const [saving, setSaving] = useState(false);
+  const clearError = (field: keyof FormErrors) =>
+    setFormErrors(prev => ({ ...prev, [field]: undefined, form: undefined }));
+
+  const closeAddBarbell = () => {
+    setShowAddBarbell(false);
+    setFormErrors({});
+  };
+  const closeAddPlate = () => {
+    setShowAddPlate(false);
+    setFormErrors({});
+  };
+  const closeEditPlate = () => {
+    setShowEditPlate(null);
+    setFormErrors({});
+  };
+
+  /** Runs a save, keeping the modal open with an inline error if it fails. */
+  const runSave = async (
+    save: () => Promise<{ success: boolean; error?: string }>,
+    fallbackError: string,
+    onSuccess: () => void
+  ) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const result = await save();
+      if (!result.success) {
+        setFormErrors({ form: result.error || fallbackError });
+        return;
+      }
+      onSuccess();
+      setFormErrors({});
+    } catch {
+      setFormErrors({ form: fallbackError });
+      return;
+    } finally {
+      setSaving(false);
+    }
+    await loadEquipment();
+  };
 
   useEffect(() => {
     loadEquipment();
@@ -109,66 +162,85 @@ export default function EquipmentScreen({ navigation }: any) {
   };
 
   const handleSaveBarbell = async () => {
-    const weight = parseFloat(newBarbellWeight);
-    if (!newBarbellName.trim()) {
-      Alert.alert('Error', 'Please enter a barbell name');
-      return;
-    }
-    if (isNaN(weight) || weight <= 0) {
-      Alert.alert('Error', 'Please enter a valid weight');
-      return;
-    }
-
-    const token = await getAccessToken();
-    const result = await addBarbell(token, {
-      name: newBarbellName.trim(),
-      weight,
+    const name = newBarbellName.trim();
+    const weight = parseNumberInput(newBarbellWeight, {
+      label: 'weight',
+      required: true,
+      exclusiveMin: true,
     });
-
-    if (result.success) {
-      setShowAddBarbell(false);
-      setNewBarbellName('');
-      setNewBarbellWeight('');
-      await loadEquipment();
-    } else {
-      Alert.alert('Error', result.error || 'Failed to add barbell');
+    if (!name || !weight.ok) {
+      setFormErrors({
+        name: name ? undefined : 'Enter a barbell name.',
+        weight: weight.ok ? undefined : weight.error,
+      });
+      return;
     }
+
+    await runSave(
+      async () =>
+        addBarbell(await getAccessToken(), { name, weight: weight.value }),
+      "Couldn't add the barbell. Try again.",
+      () => {
+        setShowAddBarbell(false);
+        setNewBarbellName('');
+        setNewBarbellWeight('');
+      }
+    );
   };
 
   const handleSavePlate = async () => {
-    const weight = parseFloat(newPlateWeight);
-    if (isNaN(weight) || weight <= 0) {
-      Alert.alert('Error', 'Please enter a valid weight');
+    const weight = parseNumberInput(newPlateWeight, {
+      label: 'weight',
+      required: true,
+      exclusiveMin: true,
+    });
+    if (!weight.ok) {
+      setFormErrors({ weight: weight.error });
       return;
     }
 
-    const token = await getAccessToken();
-    await addPlate(token, weight, addAsPair);
-
-    setShowAddPlate(false);
-    setNewPlateWeight('');
-    setAddAsPair(true);
-    await loadEquipment();
+    await runSave(
+      async () => addPlate(await getAccessToken(), weight.value, addAsPair),
+      "Couldn't add the plate. Try again.",
+      () => {
+        setShowAddPlate(false);
+        setNewPlateWeight('');
+        setAddAsPair(true);
+      }
+    );
   };
 
   const handleUpdatePlateCount = async () => {
     if (!showEditPlate) return;
 
-    const count = parseInt(editPlateCount, 10);
-    if (isNaN(count) || count < 0) {
-      Alert.alert('Error', 'Please enter a valid count');
+    const count = parseNumberInput(editPlateCount, {
+      label: 'count',
+      required: true,
+      integer: true,
+    });
+    if (!count.ok) {
+      setFormErrors({ count: count.error });
       return;
     }
 
-    const token = await getAccessToken();
-    await updatePlateCount(token, showEditPlate.id, count);
-
-    setShowEditPlate(null);
-    setEditPlateCount('');
-    await loadEquipment();
+    await runSave(
+      async () => ({
+        success: await updatePlateCount(
+          await getAccessToken(),
+          showEditPlate.id,
+          count.value
+        ),
+      }),
+      "Couldn't update the plate count. Try again.",
+      () => {
+        setShowEditPlate(null);
+        setEditPlateCount('');
+      }
+    );
   };
 
   const openEditPlate = (plate: Plate) => {
+    setFormErrors({});
     setShowEditPlate(plate);
     setEditPlateCount(plate.count.toString());
   };
@@ -415,13 +487,17 @@ export default function EquipmentScreen({ navigation }: any) {
         visible={showAddBarbell}
         animationType="slide"
         presentationStyle="pageSheet"
+        onRequestClose={closeAddBarbell}
       >
         <View style={{ flex: 1, backgroundColor: colors.modalBackground }}>
           <View
             className={`p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
           >
             <View className="flex-row justify-between items-center">
-              <TouchableOpacity onPress={() => setShowAddBarbell(false)}>
+              <TouchableOpacity
+                onPress={closeAddBarbell}
+                accessibilityRole="button"
+              >
                 <Text
                   className="text-lg" style={{ color: colors.primary.foreground }}
                 >
@@ -433,7 +509,12 @@ export default function EquipmentScreen({ navigation }: any) {
               >
                 Add Barbell
               </Text>
-              <TouchableOpacity onPress={handleSaveBarbell}>
+              <TouchableOpacity
+                onPress={handleSaveBarbell}
+                disabled={saving}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: saving, busy: saving }}
+              >
                 <Text
                   className="text-lg font-semibold" style={{ color: colors.primary.foreground }}
                 >
@@ -455,7 +536,11 @@ export default function EquipmentScreen({ navigation }: any) {
               </Text>
               <TextInput
                 value={newBarbellName}
-                onChangeText={setNewBarbellName}
+                onChangeText={text => {
+                  setNewBarbellName(text);
+                  clearError('name');
+                }}
+                accessibilityLabel="Barbell name"
                 placeholder="e.g., EZ Curl Bar"
                 placeholderTextColor={colors.textSecondary}
                 autoFocus
@@ -465,8 +550,15 @@ export default function EquipmentScreen({ navigation }: any) {
                     ? 'bg-zinc-800 border-zinc-600 text-white'
                     : 'bg-white border-gray-300 text-gray-900'
                 }`}
-                style={{ height: 44, fontSize: 16 }}
+                style={{
+                  height: 44,
+                  fontSize: 16,
+                  ...(formErrors.name && {
+                    borderColor: colors.error.foreground,
+                  }),
+                }}
               />
+              <InlineError message={formErrors.name} />
             </View>
 
             <View className="mb-6">
@@ -477,7 +569,11 @@ export default function EquipmentScreen({ navigation }: any) {
               </Text>
               <TextInput
                 value={newBarbellWeight}
-                onChangeText={setNewBarbellWeight}
+                onChangeText={text => {
+                  setNewBarbellWeight(text);
+                  clearError('weight');
+                }}
+                accessibilityLabel="Barbell weight in pounds"
                 placeholder="e.g., 25"
                 placeholderTextColor={colors.textSecondary}
                 keyboardType="numeric"
@@ -486,14 +582,22 @@ export default function EquipmentScreen({ navigation }: any) {
                     ? 'bg-zinc-800 border-zinc-600 text-white'
                     : 'bg-white border-gray-300 text-gray-900'
                 }`}
-                style={{ height: 44, fontSize: 16 }}
+                style={{
+                  height: 44,
+                  fontSize: 16,
+                  ...(formErrors.weight && {
+                    borderColor: colors.error.foreground,
+                  }),
+                }}
                 returnKeyType="done"
                 onSubmitEditing={() => {
                   Keyboard.dismiss();
                   handleSaveBarbell();
                 }}
               />
+              <InlineError message={formErrors.weight} />
             </View>
+            <InlineError message={formErrors.form} />
           </ScrollView>
         </View>
       </Modal>
@@ -503,13 +607,17 @@ export default function EquipmentScreen({ navigation }: any) {
         visible={showAddPlate}
         animationType="slide"
         presentationStyle="pageSheet"
+        onRequestClose={closeAddPlate}
       >
         <View style={{ flex: 1, backgroundColor: colors.modalBackground }}>
           <View
             className={`p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
           >
             <View className="flex-row justify-between items-center">
-              <TouchableOpacity onPress={() => setShowAddPlate(false)}>
+              <TouchableOpacity
+                onPress={closeAddPlate}
+                accessibilityRole="button"
+              >
                 <Text
                   className="text-lg" style={{ color: colors.primary.foreground }}
                 >
@@ -521,7 +629,12 @@ export default function EquipmentScreen({ navigation }: any) {
               >
                 Add Plate
               </Text>
-              <TouchableOpacity onPress={handleSavePlate}>
+              <TouchableOpacity
+                onPress={handleSavePlate}
+                disabled={saving}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: saving, busy: saving }}
+              >
                 <Text
                   className="text-lg font-semibold" style={{ color: colors.primary.foreground }}
                 >
@@ -543,7 +656,11 @@ export default function EquipmentScreen({ navigation }: any) {
               </Text>
               <TextInput
                 value={newPlateWeight}
-                onChangeText={setNewPlateWeight}
+                onChangeText={text => {
+                  setNewPlateWeight(text);
+                  clearError('weight');
+                }}
+                accessibilityLabel="Plate weight in pounds"
                 placeholder="e.g., 45"
                 placeholderTextColor={colors.textSecondary}
                 keyboardType="numeric"
@@ -554,8 +671,16 @@ export default function EquipmentScreen({ navigation }: any) {
                     ? 'bg-zinc-800 border-zinc-600 text-white'
                     : 'bg-white border-gray-300 text-gray-900'
                 }`}
-                style={{ height: 44, fontSize: 16 }}
+                style={{
+                  height: 44,
+                  fontSize: 16,
+                  ...(formErrors.weight && {
+                    borderColor: colors.error.foreground,
+                  }),
+                }}
               />
+              <InlineError message={formErrors.weight} />
+              <InlineError message={formErrors.form} />
             </View>
 
             <View className="mb-6 flex-row justify-between items-center">
@@ -590,7 +715,10 @@ export default function EquipmentScreen({ navigation }: any) {
                 {[2.5, 5, 10, 25, 35, 45].map(weight => (
                   <TouchableOpacity
                     key={weight}
-                    onPress={() => setNewPlateWeight(weight.toString())}
+                    onPress={() => {
+                      setNewPlateWeight(weight.toString());
+                      clearError('weight');
+                    }}
                     style={{
                       width: '33.33%',
                       alignItems: 'center',
@@ -628,13 +756,17 @@ export default function EquipmentScreen({ navigation }: any) {
         visible={showEditPlate !== null}
         animationType="slide"
         presentationStyle="pageSheet"
+        onRequestClose={closeEditPlate}
       >
         <View style={{ flex: 1, backgroundColor: colors.modalBackground }}>
           <View
             className={`p-4 border-b ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}
           >
             <View className="flex-row justify-between items-center">
-              <TouchableOpacity onPress={() => setShowEditPlate(null)}>
+              <TouchableOpacity
+                onPress={closeEditPlate}
+                accessibilityRole="button"
+              >
                 <Text
                   className="text-lg" style={{ color: colors.primary.foreground }}
                 >
@@ -646,7 +778,12 @@ export default function EquipmentScreen({ navigation }: any) {
               >
                 Edit Plate Count
               </Text>
-              <TouchableOpacity onPress={handleUpdatePlateCount}>
+              <TouchableOpacity
+                onPress={handleUpdatePlateCount}
+                disabled={saving}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: saving, busy: saving }}
+              >
                 <Text
                   className="text-lg font-semibold" style={{ color: colors.primary.foreground }}
                 >
@@ -680,7 +817,11 @@ export default function EquipmentScreen({ navigation }: any) {
                   </Text>
                   <TextInput
                     value={editPlateCount}
-                    onChangeText={setEditPlateCount}
+                    onChangeText={text => {
+                      setEditPlateCount(text);
+                      clearError('count');
+                    }}
+                    accessibilityLabel="Total plate count"
                     placeholder="Number of plates"
                     placeholderTextColor={colors.textSecondary}
                     keyboardType="numeric"
@@ -690,13 +831,21 @@ export default function EquipmentScreen({ navigation }: any) {
                         ? 'bg-zinc-800 border-zinc-600 text-white'
                         : 'bg-white border-gray-300 text-gray-900'
                     }`}
-                    style={{ height: 44, fontSize: 16 }}
+                    style={{
+                      height: 44,
+                      fontSize: 16,
+                      ...(formErrors.count && {
+                        borderColor: colors.error.foreground,
+                      }),
+                    }}
                     returnKeyType="done"
                     onSubmitEditing={() => {
                       Keyboard.dismiss();
                       handleUpdatePlateCount();
                     }}
                   />
+                  <InlineError message={formErrors.count} />
+                  <InlineError message={formErrors.form} />
                   <Text
                     className={`text-sm mt-2 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}
                   >
@@ -709,7 +858,10 @@ export default function EquipmentScreen({ navigation }: any) {
                   {[2, 4, 6, 8].map(count => (
                     <TouchableOpacity
                       key={count}
-                      onPress={() => setEditPlateCount(count.toString())}
+                      onPress={() => {
+                        setEditPlateCount(count.toString());
+                        clearError('count');
+                      }}
                       style={{
                         backgroundColor:
                           editPlateCount === count.toString()

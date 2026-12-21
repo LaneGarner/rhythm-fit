@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { AppState, Platform } from 'react-native';
 import dayjs from 'dayjs';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { NotificationSettings } from '../types/preferences';
 
 // Fixed identifiers so we can cancel/reschedule without tracking dynamic ids.

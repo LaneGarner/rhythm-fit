@@ -5,7 +5,7 @@ import WorkoutExecutionLayout from '../components/WorkoutExecutionLayout';
 import WorkoutExecutionSets from '../components/WorkoutExecutionSets';
 import { useTutorial } from '../components/tutorial/TutorialProvider';
 import { useTheme } from '../theme/ThemeContext';
-import { Activity, SetData } from '../types/activity';
+import { Activity, SetData } from '../shared/activity';
 
 const DEMO_ACTIVITY: Activity = {
   id: 'demo-activity',

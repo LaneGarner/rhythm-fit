@@ -9,20 +9,20 @@ import ReAnimated, {
   LinearTransition,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { Activity } from '../types/activity';
+import { Activity } from '../shared/activity';
 import { useTheme } from '../theme/ThemeContext';
 import {
   buildExecutionUnits,
   ExecutionSetChange,
-} from '../utils/workoutExecution';
-import { getSupersetLabel } from '../utils/supersetUtils';
+} from '../shared/workoutExecution';
+import { getSupersetLabel } from '../shared/supersetUtils';
 import { secondsToTimeString } from '../utils/timeFormat';
 import SetCard from './SetCard';
 import SetCompletionButton from './SetCompletionButton';
 import WorkoutSetSummary from './WorkoutSetSummary';
 import { CompletedDivider } from './CompletedDivider';
-import { DEFAULT_TRACKING_FIELDS } from '../types/activity';
-import { shouldStackTimerModes } from '../utils/activityControlLayout';
+import { DEFAULT_TRACKING_FIELDS } from '../shared/activity';
+import { shouldStackTimerControls } from '../utils/activityControlLayout';
 
 export default function WorkoutExecutionSets({
   activities,
@@ -41,7 +41,7 @@ export default function WorkoutExecutionSets({
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
-  const expandTimedSetActions = shouldStackTimerModes(width, fontScale);
+  const expandTimedSetActions = shouldStackTimerControls(width, fontScale);
   const reduceMotion = useReducedMotion();
   const units = buildExecutionUnits(activities, grouped);
   const groupLabel = getSupersetLabel(activities.length);

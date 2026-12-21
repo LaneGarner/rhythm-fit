@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
-import { Activity } from '../types/activity';
-import { isActivityComplete } from '../utils/supersetUtils';
-import { SetData } from '../types/activity';
+import { Activity } from '../shared/activity';
+import { isActivityComplete } from '../shared/supersetUtils';
+import { SetData } from '../shared/activity';
 import {
   calculateMuscleGroupStats,
   calculateOverallStats,
