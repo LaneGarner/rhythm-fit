@@ -17,6 +17,7 @@ function renderSetCard(index, title) {
       __esModule: true,
       default: react,
       useState: initial => [initial, () => {}],
+      useRef: current => ({ current }),
     },
     'react-native': {
       Keyboard: { dismiss() {} },
@@ -33,6 +34,8 @@ function renderSetCard(index, title) {
     },
     './NumericWheelModal': { __esModule: true, default: 'NumericWheelModal' },
     './PlateIcon': { __esModule: true, default: 'PlateIcon' },
+    './InlineError': { __esModule: true, default: 'InlineError' },
+    '../shared/inputValidation': { parseSetDistance: () => ({ ok: true }) },
     './SetCompletionButton': {
       __esModule: true,
       default: 'SetCompletionButton',

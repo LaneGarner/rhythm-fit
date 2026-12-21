@@ -69,7 +69,7 @@ afterEach(() => {
 });
 
 describe('initial state and formatting', () => {
-  it('starts idle in count-up mode with EMOM defaults', () => {
+  it('starts idle in a 2:00 count-down with EMOM defaults', () => {
     const view = renderTimer();
     expect(state(view)).toEqual({
       activityId: null,
@@ -77,8 +77,8 @@ describe('initial state and formatting', () => {
       seconds: 0,
       isRunning: false,
       startedAt: null,
-      mode: 'countUp',
-      targetSeconds: 0,
+      mode: 'countDown',
+      targetSeconds: 120,
       emomIntervalSeconds: 60,
       emomTotalRounds: 5,
       emomCurrentRound: 0,
@@ -105,6 +105,7 @@ describe('initial state and formatting', () => {
 describe('configuration', () => {
   it('resets the display to the mode starting value', () => {
     const view = renderTimer();
+    run(view, v => v.setTimerMode('countUp'));
     run(view, v => v.setTargetSeconds(90));
     expect(state(view).seconds).toBe(0); // count-up keeps its display
     run(view, v => v.setTimerMode('countDown'));
@@ -210,6 +211,7 @@ describe('starting', () => {
 
   it('switches to a new activity, but leaves an unready EMOM stopped', () => {
     const view = renderTimer();
+    run(view, v => v.setTimerMode('countUp'));
     run(view, v => v.startTimer('a', 'A'));
     advance(3000);
     run(view, v => v.switchTimer('b', 'B'));
@@ -319,6 +321,7 @@ describe('ticking, pause, and resume', () => {
 
   it('pauses and resumes count-up from the elapsed time', () => {
     const view = renderTimer();
+    run(view, v => v.setTimerMode('countUp'));
     run(view, v => v.startTimer('a', 'A'));
     advance(12000);
     expect(state(view).seconds).toBe(12);
@@ -394,6 +397,31 @@ describe('reset and stop', () => {
       emomTotalRounds: 8,
       emomCurrentRound: 0,
     });
+  });
+
+  it('keeps a chosen Count Up through stop and reset', () => {
+    const view = renderTimer();
+    run(view, v => v.setTimerMode('countUp'));
+    run(view, v => v.startTimer('a', 'A'));
+    advance(3000);
+    run(view, v => v.resetTimer());
+    expect(state(view)).toMatchObject({ mode: 'countUp', seconds: 0 });
+    run(view, v => v.stopTimer());
+    expect(state(view)).toMatchObject({ mode: 'countUp', targetSeconds: 120 });
+  });
+});
+
+describe('default count-down', () => {
+  it('counts down from 2:00 when a fresh timer starts', () => {
+    const view = renderTimer();
+    run(view, v => v.startTimer('a', 'A'));
+    expect(state(view)).toMatchObject({
+      mode: 'countDown',
+      seconds: 120,
+      isRunning: true,
+    });
+    advance(5000);
+    expect(state(view).seconds).toBe(115);
   });
 });
 
@@ -477,6 +505,7 @@ describe('completion notifications', () => {
 
   it('schedules EMOM for the end of the last round, and count-up not at all', async () => {
     const view = renderTimer();
+    run(view, v => v.setTimerMode('countUp'));
     run(view, v => v.startTimer('a', 'Up'));
     run(view, v => v.stopTimer());
     run(view, v => v.setTimerMode('emom'));

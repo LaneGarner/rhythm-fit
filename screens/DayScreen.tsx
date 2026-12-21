@@ -68,6 +68,8 @@ import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { useTabBarInset } from '../hooks/useTabBarInset';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import ShareWorkoutModal from '../components/ShareWorkoutModal';
+import InlineError from '../components/InlineError';
+import { validateIsoDate } from '../shared/inputValidation';
 
 // Check if running in Expo Go (StoreClient) vs a build
 const isExpoGo =
@@ -123,6 +125,7 @@ export default function DayScreen({ navigation, route }: any) {
   );
   const [showMoveModal, setShowMoveModal] = useState(false);
   const [targetDate, setTargetDate] = useState('');
+  const [targetDateError, setTargetDateError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showCopyToDateModal, setShowCopyToDateModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -348,13 +351,23 @@ export default function DayScreen({ navigation, route }: any) {
 
   const handleBulkMove = () => {
     if (selectedActivities.size === 0) return;
+    setTargetDateError(null);
     setShowMoveModal(true);
   };
 
-  const confirmBulkMove = () => {
-    if (!targetDate) return;
+  const closeMoveModal = () => {
+    setShowMoveModal(false);
+    setTargetDateError(null);
+  };
 
-    moveActivitiesToDate(activities, selectedActivities, targetDate).forEach(
+  const confirmBulkMove = () => {
+    const date = validateIsoDate(targetDate);
+    if (!date.ok) {
+      setTargetDateError(date.error);
+      return;
+    }
+
+    moveActivitiesToDate(activities, selectedActivities, date.value).forEach(
       activity => dispatch(updateActivity(activity))
     );
 
@@ -362,6 +375,7 @@ export default function DayScreen({ navigation, route }: any) {
     setIsBulkMode(false);
     setShowMoveModal(false);
     setTargetDate('');
+    setTargetDateError(null);
   };
 
   const handleDeleteActivity = (activityId: string) => {
@@ -1361,7 +1375,7 @@ export default function DayScreen({ navigation, route }: any) {
       visible={showMoveModal}
       transparent={true}
       animationType="slide"
-      onRequestClose={() => setShowMoveModal(false)}
+      onRequestClose={closeMoveModal}
     >
       <View
         className={`flex-1 justify-center items-center ${
@@ -1381,20 +1395,31 @@ export default function DayScreen({ navigation, route }: any) {
           </Text>
           <TextInput
             value={targetDate}
-            onChangeText={setTargetDate}
+            onChangeText={text => {
+              setTargetDate(text);
+              setTargetDateError(null);
+            }}
             placeholder="YYYY-MM-DD"
             placeholderTextColor={colors.textSecondary}
-            className={`px-4 py-3 border rounded-lg mb-4 ${
+            accessibilityLabel="Date to move to, YYYY-MM-DD"
+            className={`px-4 py-3 border rounded-lg ${
               isDark
                 ? 'bg-zinc-700 border-zinc-600 text-white'
                 : 'bg-white border-gray-300 text-gray-900'
             }`}
+            style={
+              targetDateError
+                ? { borderColor: colors.error.foreground }
+                : undefined
+            }
             returnKeyType="done"
             onSubmitEditing={() => Keyboard.dismiss()}
           />
-          <View className="flex-row justify-end space-x-3">
+          <InlineError message={targetDateError} />
+          <View className="flex-row justify-end space-x-3 mt-4">
             <TouchableOpacity
-              onPress={() => setShowMoveModal(false)}
+              onPress={closeMoveModal}
+              accessibilityRole="button"
               className="px-4 py-2"
             >
               <Text className={`${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
@@ -1403,6 +1428,7 @@ export default function DayScreen({ navigation, route }: any) {
             </TouchableOpacity>
             <TouchableOpacity
               onPress={confirmBulkMove}
+              accessibilityRole="button"
               className="px-4 py-2 rounded-lg"
               style={{ backgroundColor: colors.primary.main }}
             >

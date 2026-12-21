@@ -2,6 +2,11 @@ import React from 'react';
 import { Text, TouchableOpacity } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 
+/**
+ * Incomplete sets show a green outline with bold green "Mark Complete".
+ * Completed sets step back to a neutral border and
+ * secondary "Completed" text.
+ */
 export default function SetCompletionButton({
   completed,
   onPress,
@@ -16,26 +21,33 @@ export default function SetCompletionButton({
   const { colors } = useTheme();
   return (
     <TouchableOpacity
+      testID="set-completion-button"
       onPress={onPress}
-      className="px-4 py-4 rounded-lg"
+      className="px-4 py-4"
       style={{
         marginTop,
+        borderRadius: 14,
         alignSelf: 'stretch',
         width: '100%',
         minHeight: 44,
+        flexDirection: 'row',
+        alignItems: 'center',
         justifyContent: 'center',
+        gap: 6,
         backgroundColor: colors.surface,
         borderWidth: 2,
-        borderColor: completed ? colors.success.main : colors.border,
+        borderColor: completed ? colors.border : colors.success.foreground,
       }}
       accessibilityRole="button"
       accessibilityLabel={`${label} ${completed ? 'completed' : 'incomplete'}. Tap to ${completed ? 'mark incomplete' : 'mark complete'}`}
       accessibilityState={{ checked: completed }}
     >
       <Text
-        className="text-center font-semibold text-lg"
+        testID="set-completion-label"
+        className="text-center text-lg"
         style={{
-          color: completed ? colors.success.main : colors.textSecondary,
+          fontWeight: completed ? '600' : '700',
+          color: completed ? colors.textSecondary : colors.success.foreground,
         }}
       >
         {completed ? 'Completed' : 'Mark Complete'}

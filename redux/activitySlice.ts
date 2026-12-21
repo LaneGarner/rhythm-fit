@@ -97,8 +97,9 @@ function applyRemoteRow(data: Activity[], row: RemoteActivity) {
     return;
   }
   // The row carries every field the server stores (activityFromRow). Fields
-  // it lacks are local-only (restTimerEnabled, workoutLocation): they do not
-  // count as a change and the local values are kept.
+  // it lacks are local-only (restTimerEnabled, autoAdvanceSets,
+  // workoutLocation): they do not count as a change and the local values are
+  // kept.
   const localFields = local as unknown as Record<string, unknown>;
   const changed = Object.entries(remote).some(
     ([key, value]) =>

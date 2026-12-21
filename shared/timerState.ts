@@ -33,15 +33,47 @@ export interface LiveActivityView {
 export const initialTimerState: TimerState = {
   activityId: null,
   activityName: '',
+  // Stays 0 so a fresh timer never looks like an edited countdown, which
+  // would overwrite a restored session's rest (shouldAdoptRestDuration).
   seconds: 0,
   isRunning: false,
   startedAt: null,
-  mode: 'countUp',
-  targetSeconds: 0,
+  mode: 'countDown',
+  targetSeconds: 120,
   emomIntervalSeconds: 60,
   emomTotalRounds: 5,
   emomCurrentRound: 0,
 };
+
+/** Timer modes in the order the mode menu lists them. */
+export const TIMER_MODES: readonly TimerMode[] = [
+  'countDown',
+  'countUp',
+  'emom',
+];
+
+export const TIMER_MODE_LABELS: Record<TimerMode, string> = {
+  countUp: 'Count Up',
+  countDown: 'Count Down',
+  emom: 'EMOM',
+};
+
+/**
+ * Names the active timer so it is clear without opening the mode menu: a
+ * set's own countdown, an automatic rest, or the selected mode.
+ */
+export function timerHeading(
+  timer: Pick<
+    TimerState,
+    'activityId' | 'activityCountdown' | 'isRest' | 'mode'
+  >
+): string {
+  if (timer.activityId !== null) {
+    if (timer.activityCountdown) return 'Activity timer';
+    if (timer.isRest) return 'Rest timer';
+  }
+  return `${TIMER_MODE_LABELS[timer.mode]} timer`;
+}
 
 /** Seconds a timer in `mode` shows before it starts. */
 export function initialSecondsForMode(
