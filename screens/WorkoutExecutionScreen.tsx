@@ -9,7 +9,6 @@ import {
   AccessibilityInfo,
   Alert,
   Animated,
-  AppState,
   Text,
   TouchableOpacity,
   View,
@@ -22,6 +21,7 @@ import { batchUpdateActivities } from '../redux/activitySlice';
 import { usePreferences } from '../context/PreferencesContext';
 import { useWorkoutSession } from '../context/WorkoutSessionContext';
 import { useTimerActions, useTimerMetadata } from '../context/TimerContext';
+import { useTimedSetFinishHandler } from '../context/TimedSetAutoComplete';
 import { useTheme } from '../theme/ThemeContext';
 import { useUnfinishedWorkoutNotifications } from '../hooks/useUnfinishedWorkoutNotification';
 import {
@@ -34,8 +34,8 @@ import {
   buildExecutionUnits,
   describeAutoAdvance,
   ExecutionSetChange,
+  getAutoCompleteChange,
   getExecutionOutcome,
-  getFinishedSetCountdown,
   getNextUnit,
 } from '../shared/workoutExecution';
 import { watchWorkout } from '../modules/watch-workout';
@@ -302,17 +302,16 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
     );
   };
   const completeFinishedSet = (setId: string) => {
-    const latest = latestActivities();
-    if (!latest.every(activity => activity.autoAdvanceSets ?? autoAdvanceSets))
-      return;
-    const entry = buildExecutionUnits(latest, grouped)
-      .flatMap(unit => unit.entries)
-      .find(candidate => candidate.set.id === setId);
     // Already completed (by hand, the Watch, or an earlier pass): do nothing.
-    if (!entry || entry.set.completed) return;
-    const outcome = handleChanges([
-      { activityId: entry.activity.id, setId, updates: { completed: true } },
-    ]);
+    const autoComplete = getAutoCompleteChange(
+      latestActivities(),
+      grouped,
+      setId,
+      autoAdvanceSets
+    );
+    if (!autoComplete) return;
+    const { entry } = autoComplete;
+    const outcome = handleChanges([autoComplete.change]);
     if (!outcome) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const message = describeAutoAdvance(
@@ -391,36 +390,9 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
       useNativeDriver: true,
     }).start();
   }, [autoAdvance, bannerOffset]);
-  // The single place that turns a finished set countdown into a completed
-  // set. A pause keeps time remaining and a reset, stop, or skip clears the
-  // countdown, so only a timer that runs out gets here.
-  const completeFinishedSetRef = useRef(completeFinishedSet);
-  completeFinishedSetRef.current = completeFinishedSet;
-  const previousTimer = useRef(timer);
-  const handledFinish = useRef<string | null>(null);
-  const pendingFinish = useRef<string | null>(null);
-  useEffect(() => {
-    const previous = previousTimer.current;
-    previousTimer.current = timer;
-    const setId = getFinishedSetCountdown(previous, timer, timerId);
-    if (!setId) return;
-    const key = `${setId}:${previous.startedAt}`;
-    if (handledFinish.current === key) return;
-    handledFinish.current = key;
-    if (AppState.currentState === 'active')
-      completeFinishedSetRef.current(setId);
-    else pendingFinish.current = setId;
-  }, [timer, timerId]);
-  useEffect(() => {
-    // A countdown that ends in the background completes once on return.
-    const subscription = AppState.addEventListener('change', state => {
-      const setId = pendingFinish.current;
-      if (state !== 'active' || !setId) return;
-      pendingFinish.current = null;
-      completeFinishedSetRef.current(setId);
-    });
-    return () => subscription.remove();
-  }, []);
+  // TimedSetAutoCompleteProvider notices a finished set countdown (also one
+  // that ended in the background) and hands it to this screen while it is open.
+  useTimedSetFinishHandler(timerId, completeFinishedSet);
   const watchSetExchange = useRef(async (_isActive: () => boolean) => {});
   watchSetExchange.current = async isActive => {
     const latest = store.getState().activities.data;

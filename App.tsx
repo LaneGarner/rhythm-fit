@@ -20,6 +20,7 @@ import { WeekProvider } from './WeekContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WorkoutSessionProvider } from './context/WorkoutSessionContext';
 import WatchActivityTimerSync from './context/WatchActivityTimerSync';
+import { TimedSetAutoCompleteProvider } from './context/TimedSetAutoComplete';
 import { TimerProvider } from './context/TimerContext';
 import { PreferencesProvider } from './context/PreferencesContext';
 import { CoachProfileProvider } from './context/CoachProfileContext';
@@ -239,10 +240,12 @@ function AppInitializer() {
 
   return (
     <WatchActivityTimerSync>
-      <AppContent
-        navigationRef={navigationRef}
-        shouldShowTutorial={shouldShowTutorial}
-      />
+      <TimedSetAutoCompleteProvider>
+        <AppContent
+          navigationRef={navigationRef}
+          shouldShowTutorial={shouldShowTutorial}
+        />
+      </TimedSetAutoCompleteProvider>
     </WatchActivityTimerSync>
   );
 }

@@ -20,9 +20,11 @@ function load(file) {
 const {
   buildExecutionUnits,
   describeAutoAdvance,
+  getAutoCompleteChange,
   getExecutionOutcome,
   getFinishedSetCountdown,
   getNextUnit,
+  getTimerActivities,
 } = load(path.resolve(__dirname, '../shared/workoutExecution.ts'));
 const set = (id, completed = false) => ({
   id,
@@ -210,4 +212,34 @@ test('describeAutoAdvance names the completed and next sets', () => {
     done: 'Plank set 1 complete.',
     next: null,
   });
+});
+test('getTimerActivities resolves a superset group or a single activity', () => {
+  const a = { ...activity('a', []), supersetId: 'g', supersetPosition: 2 };
+  const b = { ...activity('b', []), supersetId: 'g', supersetPosition: 1 };
+  const c = activity('c', []);
+  const group = getTimerActivities([a, b, c], 'g');
+  assert.equal(group.grouped, true);
+  assert.deepEqual(plain(group.activities.map(item => item.id)), ['b', 'a']);
+  const single = getTimerActivities([a, b, c], 'c');
+  assert.equal(single.grouped, false);
+  assert.deepEqual(plain(single.activities.map(item => item.id)), ['c']);
+});
+test('getAutoCompleteChange follows the default, activity overrides, and completed sets', () => {
+  const a = activity('a', [set('one'), set('two', true)]);
+  assert.deepEqual(
+    plain(getAutoCompleteChange([a], false, 'one', true).change),
+    {
+      activityId: 'a',
+      setId: 'one',
+      updates: { completed: true },
+    }
+  );
+  assert.equal(getAutoCompleteChange([a], false, 'one', false), null);
+  assert.equal(getAutoCompleteChange([a], false, 'two', true), null);
+  const off = { ...a, autoAdvanceSets: false };
+  assert.equal(getAutoCompleteChange([off], false, 'one', true), null);
+  const on = { ...a, autoAdvanceSets: true };
+  assert.notEqual(getAutoCompleteChange([on], false, 'one', false), null);
+  const b = { ...activity('b', [set('b1')]), autoAdvanceSets: false };
+  assert.equal(getAutoCompleteChange([a, b], true, 'one', true), null);
 });

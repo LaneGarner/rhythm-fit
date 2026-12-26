@@ -162,11 +162,12 @@ export const saveAutoAdvanceSets = async (enabled: boolean) => {
 
 export const loadAutoAdvanceSets = async (): Promise<boolean> => {
   try {
+    // Only a choice the user made is stored; a missing key means the default.
     const data = await AsyncStorage.getItem('autoAdvanceSets');
-    return data ? JSON.parse(data) : false;
+    return data !== null ? JSON.parse(data) !== false : true;
   } catch (error) {
     console.error('Error loading auto-advance sets:', error);
-    return false;
+    return true;
   }
 };
 
