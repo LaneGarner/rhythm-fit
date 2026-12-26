@@ -574,6 +574,7 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
   const selectedSet = activities
     .find(activity => activity.id === plateTarget?.activityId)
     ?.sets?.find(set => set.id === plateTarget?.setId);
+  const showWatchStatus = inSession && autoRecordWatch && !!watchWorkout;
   return (
     <>
       <WorkoutExecutionLayout
@@ -776,16 +777,29 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
           </View>
         }
       >
-        {inSession && autoRecordWatch && watchWorkout && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <Text style={{ flex: 1, color: colors.textSecondary }}>
-              {watchState === 'paused'
-                ? 'Apple Watch workout paused'
-                : watchState
-                  ? 'Recording on Apple Watch'
-                  : 'Watch recording unconfirmed'}
-            </Text>
-            {canStartWatch &&
+        {(showWatchStatus || (inSession && watchState)) && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: showWatchStatus ? 12 : 16,
+            }}
+          >
+            {showWatchStatus ? (
+              <Text style={{ flex: 1, color: colors.textSecondary }}>
+                {watchState === 'paused'
+                  ? 'Apple Watch workout paused'
+                  : watchState
+                    ? 'Recording on Apple Watch'
+                    : 'Watch recording unconfirmed'}
+              </Text>
+            ) : (
+              <Text style={{ flex: 1, color: colors.text }}>
+                Apple Watch workout
+              </Text>
+            )}
+            {showWatchStatus &&
+              canStartWatch &&
               (!watchState ||
                 (needsHandoff &&
                   (plannedType ? matchesPlan === false : true))) && (
@@ -808,42 +822,39 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
                   </Text>
                 </TouchableOpacity>
               )}
-          </View>
-        )}
-        {inSession && watchState && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-            <Text style={{ flex: 1, color: colors.text }}>
-              Apple Watch workout
-            </Text>
-            <Text
-              accessibilityRole="button"
-              style={{ color: colors.primary.foreground }}
-              onPress={() =>
-                controlWatch(watchState === 'paused' ? 'resume' : 'pause')
-              }
-            >
-              {watchState === 'paused' ? 'Resume' : 'Pause'}
-            </Text>
-            <Text
-              accessibilityRole="button"
-              style={{ color: colors.textSecondary }}
-              onPress={() =>
-                Alert.alert(
-                  'End Apple Watch workout?',
-                  'The workout will be saved to Apple Health.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'End workout',
-                      style: 'destructive',
-                      onPress: () => controlWatch('end'),
-                    },
-                  ]
-                )
-              }
-            >
-              End
-            </Text>
+            {inSession && watchState && (
+              <>
+                <Text
+                  accessibilityRole="button"
+                  style={{ color: colors.primary.foreground }}
+                  onPress={() =>
+                    controlWatch(watchState === 'paused' ? 'resume' : 'pause')
+                  }
+                >
+                  {watchState === 'paused' ? 'Resume' : 'Pause'}
+                </Text>
+                <Text
+                  accessibilityRole="button"
+                  style={{ color: colors.textSecondary }}
+                  onPress={() =>
+                    Alert.alert(
+                      'End Apple Watch workout?',
+                      'The workout will be saved to Apple Health.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'End workout',
+                          style: 'destructive',
+                          onPress: () => controlWatch('end'),
+                        },
+                      ]
+                    )
+                  }
+                >
+                  End
+                </Text>
+              </>
+            )}
           </View>
         )}
         <WorkoutExecutionSets
