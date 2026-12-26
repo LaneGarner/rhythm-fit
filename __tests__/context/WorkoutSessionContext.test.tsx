@@ -40,6 +40,11 @@ jest.mock('../../context/AuthContext', () => ({
   useAuth: () => mockAuth,
 }));
 
+const mockEndSession = jest.fn((_requestedAt: number) => Promise.resolve());
+jest.mock('../../modules/watch-workout', () => ({
+  watchWorkout: { endSession: (at: number) => mockEndSession(at) },
+}));
+
 const testStore = store as unknown as TestStore;
 const T0 = new Date('2026-03-02T09:00:00Z').getTime();
 const LOCAL_KEY = 'rhythm_workout_session_v1:local';
@@ -106,6 +111,7 @@ beforeEach(async () => {
     get: () => 'active',
   });
   mockAuth.user = null;
+  mockEndSession.mockClear();
   await AsyncStorage.clear();
   testStore.dispatch(setActivities(day()));
 });
@@ -322,6 +328,69 @@ describe('end', () => {
     expect(view.result.current.current).toBeNull();
     expect(view.result.current.timer.activityId).toBeNull();
     expect(await stored()).toBeNull();
+  });
+});
+
+describe('ending the Apple Watch workout (#83)', () => {
+  it('ends it once when the session is ended', async () => {
+    const view = await ready();
+    call(view, v => v.start(SEED_DATE, items()));
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    call(view, v => v.end());
+    call(view, v => v.end());
+    expect(mockEndSession).toHaveBeenCalledTimes(1);
+    expect(mockEndSession).toHaveBeenCalledWith(T0 + 5000);
+  });
+
+  it('ends it once when advancing past the last item', async () => {
+    const view = await ready();
+    call(view, v => v.start(SEED_DATE, items()));
+    call(view, v => v.advance());
+    call(view, v => v.advance());
+    expect(mockEndSession).not.toHaveBeenCalled();
+    call(view, v => v.advance());
+    call(view, v => v.advance());
+    expect(mockEndSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends it once when edits remove every session activity', async () => {
+    const view = await ready();
+    call(view, v => v.start(SEED_DATE, items()));
+    act(() => {
+      testStore.dispatch(
+        setActivities([makeActivity('other', { date: '2026-03-09' })])
+      );
+    });
+    expect(view.result.current.session).toBeNull();
+    expect(mockEndSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not end it when no session existed', async () => {
+    const view = await ready();
+    call(view, v => v.end());
+    expect(call(view, v => v.advance())).toBeNull();
+    expect(mockEndSession).not.toHaveBeenCalled();
+  });
+
+  it('does not end it when a session is started or replaced', async () => {
+    const view = await ready();
+    call(view, v => v.start(SEED_DATE, items()));
+    call(view, v => v.advance());
+    call(view, v => v.start(SEED_DATE, items()));
+    expect(view.result.current.current?.id).toBe('a');
+    expect(mockEndSession).not.toHaveBeenCalled();
+  });
+
+  it('does not end it when the signed-in user changes', async () => {
+    const view = await ready();
+    call(view, v => v.start(SEED_DATE, items()));
+    mockAuth.user = { id: 'user-2' };
+    view.rerender({});
+    await settle();
+    expect(view.result.current.session).toBeNull();
+    expect(mockEndSession).not.toHaveBeenCalled();
   });
 });
 

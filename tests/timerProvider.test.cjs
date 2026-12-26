@@ -125,6 +125,7 @@ function harness(kind, initialAppState = 'active') {
         stopTimer() {},
       }),
     },
+    '../modules/watch-workout': { watchWorkout: null },
     '../redux/store': {
       store: {
         getState: () => ({ activities: { data: records } }),

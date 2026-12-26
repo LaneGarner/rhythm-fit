@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { useAuth } from './AuthContext';
 import { useTimerActions, useTimerMetadata } from './TimerContext';
+import { watchWorkout } from '../modules/watch-workout';
 import { store } from '../redux/store';
 import {
   createWorkoutSession,
@@ -58,6 +59,10 @@ export function WorkoutSessionProvider({
   timerActions.current = { startCountdown, pauseTimer };
   const commit = useCallback(
     (next: WorkoutSession | null) => {
+      // Every way a session finishes ends the Watch workout too. The request
+      // time lets the Watch ignore a late delivery once a newer workout starts.
+      if (!next && sessionRef.current)
+        watchWorkout?.endSession?.(Date.now()).catch(console.warn);
       sessionRef.current = next;
       setSession(next);
       writes.current = writes.current

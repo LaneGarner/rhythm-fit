@@ -125,6 +125,23 @@ struct TimerCompletionPolicy {
     }
 }
 
+// A phone session end targets the workout whose start was requested before it,
+// so a late or repeated delivery never ends a newer workout, and an end that
+// arrives while a workout is still starting is applied once it starts.
+struct SessionEndPolicy {
+    enum Decision {
+        case wait
+        case finish
+        case discard
+    }
+
+    static func decision(requestedAt: Double, workoutRequestedAt: Double?, busy: Bool) -> Decision {
+        guard !busy else { return .wait }
+        guard let workoutRequestedAt, requestedAt >= workoutRequestedAt else { return .discard }
+        return .finish
+    }
+}
+
 @MainActor
 final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate, HKWorkoutSessionDelegate, CLLocationManagerDelegate, WCSessionDelegate, UNUserNotificationCenterDelegate {
     @Published var title = "Strength training"
@@ -133,7 +150,9 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
     @Published var pausedAt: Date?
     @Published var saved = false
     @Published var error: String?
-    @Published var busy = false
+    @Published var busy = false {
+        didSet { if oldValue && !busy { applySessionEnd() } }
+    }
     @Published var currentSet: CurrentSet?
     @Published var completing = false
     @Published var activityTimer: ActivityTimerState?
@@ -377,11 +396,30 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         Task { @MainActor in
+            if let requestedAt = applicationContext["sessionEnd"] as? Double { receiveSessionEnd(requestedAt) }
             if let json = applicationContext["activityTimer"] as? String { receiveActivityTimer(json) }
             if let json = applicationContext["rhythmSet"] as? String,
                let set = try? JSONDecoder().decode(CurrentSet.self, from: Data(json.utf8)) {
                 currentSet = set
             }
+        }
+    }
+
+    private func receiveSessionEnd(_ requestedAt: Double) {
+        guard requestedAt.isFinite else { return }
+        pendingSessionEnd = max(pendingSessionEnd ?? requestedAt, requestedAt)
+        applySessionEnd()
+    }
+
+    private func applySessionEnd() {
+        guard let requestedAt = pendingSessionEnd else { return }
+        switch SessionEndPolicy.decision(requestedAt: requestedAt,
+            workoutRequestedAt: workoutRequestedAt, busy: busy) {
+        case .wait: return
+        case .discard: pendingSessionEnd = nil
+        case .finish:
+            pendingSessionEnd = nil
+            Task { await finish() }
         }
     }
 
@@ -426,6 +464,8 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
     private var watchIsActive = false
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
+    private var workoutRequestedAt: Double?
+    private var pendingSessionEnd: Double?
 
     func handle(_ configuration: HKWorkoutConfiguration) {
         Task { await start(configuration) }
@@ -435,6 +475,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
         guard startedAt == nil, !busy else { return }
         busy = true
         defer { busy = false }
+        workoutRequestedAt = Date().timeIntervalSince1970 * 1000
         error = nil
         saved = false
         if configuration.activityType == .other {
@@ -490,6 +531,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
                 catch { NSLog("Rhythm workout mirroring failed: %@", error.localizedDescription) }
             }
         } catch {
+            workoutRequestedAt = nil
             self.error = error.localizedDescription
         }
     }
@@ -537,6 +579,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
         currentSet = nil
         self.session = nil
         self.builder = nil
+        workoutRequestedAt = nil
         startedAt = nil
         pausedAt = nil
         publishState()
@@ -611,6 +654,12 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
                     }
                     continue
                 }
+                if let command, command.hasPrefix("sessionEnd:") {
+                    if let requestedAt = Double(command.dropFirst("sessionEnd:".count)) {
+                        receiveSessionEnd(requestedAt)
+                    }
+                    continue
+                }
                 switch command {
                 case "pause" where pausedAt == nil: togglePause()
                 case "resume" where pausedAt != nil: togglePause()
@@ -636,6 +685,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
             routeStartedAt = nil
             session = nil
             builder = nil
+            workoutRequestedAt = nil
             startedAt = nil
             pausedAt = nil
             publishState()

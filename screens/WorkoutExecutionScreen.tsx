@@ -231,16 +231,12 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
         sessionControls.current.route,
         sessionControls.current.params
       );
-    else {
-      if (watchState) watchWorkout?.control('end').catch(console.warn);
-      navigation.goBack();
-    }
-  }, [sessionControls.current, timerId, activities, navigation, watchState]);
+    else navigation.goBack();
+  }, [sessionControls.current, timerId, activities, navigation]);
 
   const moveNext = () => {
     const next = sessionControls.advance(timerId);
     if (next) navigation.replace(next.route, next.params);
-    else if (watchState) controlWatch('end');
     return next;
   };
   const handleChanges = (changes: ExecutionSetChange[]) => {
