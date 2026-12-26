@@ -5,6 +5,7 @@ import * as Haptics from 'expo-haptics';
 import React from 'react';
 import { AccessibilityInfo, AppState, AppStateStatus } from 'react-native';
 import { AuthProvider } from '../../context/AuthContext';
+import { TimedSetAutoCompleteProvider } from '../../context/TimedSetAutoComplete';
 import { TimerProvider, useTimerActions } from '../../context/TimerContext';
 import { WorkoutSessionProvider } from '../../context/WorkoutSessionContext';
 import {
@@ -59,10 +60,12 @@ async function renderScreen(
           <TimerProvider>
             <TimerProbe />
             <WorkoutSessionProvider>
-              <WorkoutExecutionScreen
-                navigation={navigation}
-                route={{ params }}
-              />
+              <TimedSetAutoCompleteProvider>
+                <WorkoutExecutionScreen
+                  navigation={navigation}
+                  route={{ params }}
+                />
+              </TimedSetAutoCompleteProvider>
             </WorkoutSessionProvider>
           </TimerProvider>
         </AuthProvider>
@@ -343,6 +346,7 @@ describe('auto-completing a timed set (#67)', () => {
   let appState: AppStateStatus;
   let appStateListeners: ((state: AppStateStatus) => void)[];
   const ON = { autoAdvanceSets: true };
+  const OFF = { autoAdvanceSets: false };
   const originalAppState = Object.getOwnPropertyDescriptor(
     AppState,
     'currentState'
@@ -420,6 +424,20 @@ describe('auto-completing a timed set (#67)', () => {
 
   it('uses the per-activity override over the global setting', async () => {
     testStore.dispatch(setActivities([plank({ autoAdvanceSets: true })]));
+    await renderScreen({ activityId: 'plank' }, undefined, OFF);
+
+    fireEvent.press(screen.getByRole('button', { name: 'Timer options' }));
+    expect(
+      screen.getByRole('switch', { name: 'Complete timed sets automatically' })
+    ).toHaveProp('value', true);
+    fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    await startTimer('Plank');
+    elapse(31000);
+    expect(sets('plank')).toEqual([true, false, false]);
+  });
+
+  it('is on by default', async () => {
+    testStore.dispatch(setActivities([plank()]));
     await renderScreen({ activityId: 'plank' });
 
     fireEvent.press(screen.getByRole('button', { name: 'Timer options' }));
@@ -434,7 +452,7 @@ describe('auto-completing a timed set (#67)', () => {
 
   it('changes nothing when the setting is off', async () => {
     testStore.dispatch(setActivities([plank()]));
-    await renderScreen({ activityId: 'plank' });
+    await renderScreen({ activityId: 'plank' }, undefined, OFF);
 
     await startTimer('Plank');
     elapse(31000);

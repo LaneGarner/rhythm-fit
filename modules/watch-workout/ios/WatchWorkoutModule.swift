@@ -71,6 +71,12 @@ public final class WatchWorkoutModule: Module {
       guard #available(iOS 17, *), let workout = self.mirrored as? MirroredWorkout else { return }
       try await workout.control(command)
     }
+    AsyncFunction("endSession") { (requestedAt: Double) async in
+      await self.companion.sendSessionEnd(requestedAt)
+      if #available(iOS 17, *), let workout = self.mirrored as? MirroredWorkout {
+        try? await workout.sendSessionEnd(requestedAt)
+      }
+    }
   }
 }
 
@@ -161,6 +167,12 @@ private final class MirroredWorkout: NSObject, HKWorkoutSessionDelegate {
     try await session.sendToRemoteWorkoutSession(data: Data(command.utf8))
   }
 
+  @MainActor
+  func sendSessionEnd(_ requestedAt: Double) async throws {
+    guard let session, session.state == .running || session.state == .paused else { return }
+    try await session.sendToRemoteWorkoutSession(data: Data("sessionEnd:\(requestedAt)".utf8))
+  }
+
   func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
                       from fromState: HKWorkoutSessionState, date: Date) {
     guard toState == .ended else { return }
@@ -177,6 +189,7 @@ private final class SetCompanion: NSObject, WCSessionDelegate {
   private let activityActionsKey = "Rhythm.activityTimerActions"
   private var activityActions: [String] = UserDefaults.standard.stringArray(forKey: "Rhythm.activityTimerActions") ?? []
   private var reportedState: String?
+  private var pendingSessionEnd: Double?
   var onUpdate: (() -> Void)?
 
   var state: String? {
@@ -190,6 +203,24 @@ private final class SetCompanion: NSObject, WCSessionDelegate {
     guard state != nil else { return false }
     WCSession.default.sendMessage(["workoutControl": command], replyHandler: nil)
     return true
+  }
+
+  // The application context keeps the latest end until the Watch app next
+  // activates, so an unreachable Watch still receives it.
+  @MainActor
+  func sendSessionEnd(_ requestedAt: Double) {
+    guard WCSession.isSupported() else { return }
+    guard WCSession.default.activationState == .activated else {
+      pendingSessionEnd = max(pendingSessionEnd ?? requestedAt, requestedAt)
+      return
+    }
+    pendingSessionEnd = nil
+    var context = WCSession.default.applicationContext
+    context["sessionEnd"] = requestedAt
+    try? WCSession.default.updateApplicationContext(context)
+    if WCSession.default.isReachable {
+      WCSession.default.sendMessage(["sessionEnd": requestedAt], replyHandler: nil)
+    }
   }
 
   func activate() {
@@ -273,7 +304,10 @@ private final class SetCompanion: NSObject, WCSessionDelegate {
     }
   }
   func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-    DispatchQueue.main.async { self.onUpdate?() }
+    Task { @MainActor in
+      if let pending = self.pendingSessionEnd { self.sendSessionEnd(pending) }
+      self.onUpdate?()
+    }
   }
 
   func sessionWatchStateDidChange(_ session: WCSession) {

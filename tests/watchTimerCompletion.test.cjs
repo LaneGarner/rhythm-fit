@@ -33,6 +33,34 @@ precondition(decide(.active, delivered: true) == .doNothing)
 precondition(decide(.active, now: deadline - 0.001) == .deferToSystemNotification)
 precondition(decide(.active, now: deadline + TimerCompletionPolicy.graceInterval) == .playInAppHaptic)
 precondition(decide(.active, now: deadline + TimerCompletionPolicy.graceInterval + 0.001) == .doNothing)
+
+func replace(_ reachedEnd: Bool?, now: TimeInterval, state: TimerCompletionPolicy.AppState = .inactive,
+  workout: Bool = false, delivered: Bool = false) -> TimerCompletionPolicy.Replacement {
+  TimerCompletionPolicy.replacement(deadline: deadline, now: now, reachedEnd: reachedEnd,
+    appState: state, workoutSessionIsRunningOrPaused: workout, alreadyDelivered: delivered)
+}
+let tolerance = TimerCompletionPolicy.clockTolerance
+// An expired or stopped-at-end snapshot after the deadline is a completion.
+precondition(replace(true, now: deadline + 0.4) == .keepSystemNotification)
+precondition(replace(true, now: deadline + 0.4, state: .active) == .playInAppHaptic)
+precondition(replace(true, now: deadline + 0.4, workout: true) == .playInAppHaptic)
+// An expiry that arrives before the Watch deadline still buzzes at the deadline.
+precondition(replace(true, now: deadline - 0.2, state: .active) == .awaitDeadline)
+precondition(replace(true, now: deadline - 3) == .awaitDeadline)
+// Pause, reset, or stop before the deadline cancels, even close to it.
+precondition(replace(false, now: deadline - 5, state: .active) == .cancel)
+precondition(replace(false, now: deadline - 0.2, workout: true) == .cancel)
+// Cleared or replaced timers (set completed, rest ended) fall back to the clock.
+precondition(replace(nil, now: deadline + 0.3, workout: true) == .playInAppHaptic)
+precondition(replace(nil, now: deadline - tolerance / 2) == .awaitDeadline)
+precondition(replace(nil, now: deadline - tolerance - 0.001, workout: true) == .cancel)
+precondition(replace(nil, now: deadline - 20, state: .active) == .cancel)
+// Feedback already given (or a late Stop & save after it) never buzzes again.
+precondition(replace(true, now: deadline + 0.4, state: .active, delivered: true) == .doNothing)
+precondition(replace(nil, now: deadline + 0.4, workout: true, delivered: true) == .doNothing)
+precondition(replace(false, now: deadline - 5, delivered: true) == .doNothing)
+// Long after the deadline the system notification has already fired.
+precondition(replace(true, now: deadline + TimerCompletionPolicy.graceInterval + 1, state: .active) == .doNothing)
 print("Watch timer completion checks passed")
 `;
     const directory = fs.mkdtempSync(

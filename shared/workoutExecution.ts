@@ -1,5 +1,5 @@
 import { Activity, SetData } from './activity';
-import { buildSupersetRounds } from './supersetUtils';
+import { buildSupersetRounds, getSupersetActivities } from './supersetUtils';
 
 export interface ExecutionSetChange {
   activityId: string;
@@ -132,6 +132,49 @@ export function getFinishedSetCountdown(
   )
     return null;
   return setId;
+}
+
+/** The activities a timer id runs: a superset group, or one activity. */
+export function getTimerActivities(activities: Activity[], timerId: string) {
+  const group = getSupersetActivities(activities, timerId);
+  return group.length
+    ? { activities: group, grouped: true }
+    : {
+        activities: activities.filter(activity => activity.id === timerId),
+        grouped: false,
+      };
+}
+
+/**
+ * The change that completes a timed set whose countdown ran out. Null when
+ * auto-complete is off for any activity in the group (an activity's own
+ * setting overrides the default) or the set is already complete.
+ */
+export function getAutoCompleteChange(
+  activities: Activity[],
+  grouped: boolean,
+  setId: string,
+  autoAdvanceDefault: boolean
+): { entry: ExecutionEntry; change: ExecutionSetChange } | null {
+  if (
+    !activities.length ||
+    !activities.every(
+      activity => activity.autoAdvanceSets ?? autoAdvanceDefault
+    )
+  )
+    return null;
+  const entry = buildExecutionUnits(activities, grouped)
+    .flatMap(unit => unit.entries)
+    .find(candidate => candidate.set.id === setId);
+  if (!entry || entry.set.completed) return null;
+  return {
+    entry,
+    change: {
+      activityId: entry.activity.id,
+      setId,
+      updates: { completed: true },
+    },
+  };
 }
 
 /** "Set 2 complete." and "Next: Plank set 3" for the auto-complete status. */

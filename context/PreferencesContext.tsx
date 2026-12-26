@@ -77,7 +77,7 @@ export const PreferencesContext = createContext<PreferencesContextProps>({
   setFirstDayOfWeek: () => {},
   autoRestTimer: false,
   setAutoRestTimer: () => {},
-  autoAdvanceSets: false,
+  autoAdvanceSets: true,
   setAutoAdvanceSets: () => {},
   timerVibration: true,
   setTimerVibration: () => {},
@@ -127,7 +127,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
     DEFAULT_PREFERENCES.firstDayOfWeek
   );
   const [autoRestTimer, setAutoRestTimerState] = useState(false);
-  const [autoAdvanceSets, setAutoAdvanceSetsState] = useState(false);
+  const [autoAdvanceSets, setAutoAdvanceSetsState] = useState(true);
   const [timerVibration, setTimerVibrationState] = useState(true);
   const [autoRecordWatch, setAutoRecordWatchState] = useState(false);
   useEffect(() => {

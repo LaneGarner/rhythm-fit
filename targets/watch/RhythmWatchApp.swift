@@ -123,6 +123,53 @@ struct TimerCompletionPolicy {
         }
         return .deferToSystemNotification
     }
+
+    enum Replacement {
+        case cancel
+        case awaitDeadline
+        case playInAppHaptic
+        case keepSystemNotification
+        case doNothing
+    }
+
+    // Paired clocks can differ slightly, and the phone's end-of-timer snapshot
+    // can arrive just before the Watch reaches the same deadline.
+    static let clockTolerance: TimeInterval = 0.5
+
+    // Decides what a scheduled completion becomes when its timer state is
+    // replaced. `reachedEnd` is nil when the new state no longer reports this
+    // timer's progress (cleared, completed, or a different timer).
+    static func replacement(deadline: TimeInterval, now: TimeInterval, reachedEnd: Bool?,
+        appState: AppState, workoutSessionIsRunningOrPaused: Bool,
+        alreadyDelivered: Bool) -> Replacement {
+        guard !alreadyDelivered else { return .doNothing }
+        guard reachedEnd ?? (now >= deadline - clockTolerance) else { return .cancel }
+        guard now >= deadline else { return .awaitDeadline }
+        switch decision(deadline: deadline, now: now, appState: appState,
+            workoutSessionIsRunningOrPaused: workoutSessionIsRunningOrPaused,
+            alreadyDelivered: false) {
+        case .playInAppHaptic: return .playInAppHaptic
+        case .deferToSystemNotification: return .keepSystemNotification
+        case .doNothing: return .doNothing
+        }
+    }
+}
+
+// A phone session end targets the workout whose start was requested before it,
+// so a late or repeated delivery never ends a newer workout, and an end that
+// arrives while a workout is still starting is applied once it starts.
+struct SessionEndPolicy {
+    enum Decision {
+        case wait
+        case finish
+        case discard
+    }
+
+    static func decision(requestedAt: Double, workoutRequestedAt: Double?, busy: Bool) -> Decision {
+        guard !busy else { return .wait }
+        guard let workoutRequestedAt, requestedAt >= workoutRequestedAt else { return .discard }
+        return .finish
+    }
 }
 
 @MainActor
@@ -133,17 +180,30 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
     @Published var pausedAt: Date?
     @Published var saved = false
     @Published var error: String?
-    @Published var busy = false
-    @Published var currentSet: CurrentSet?
+    @Published var busy = false {
+        didSet { if oldValue && !busy { applySessionEnd() } }
+    }
+    @Published var currentSet: CurrentSet? {
+        didSet { scheduleRestCompletion() }
+    }
     @Published var completing = false
     @Published var activityTimer: ActivityTimerState?
     @Published var timerSyncPending = false
     private var timerActions: [ActivityTimerAction] = []
-    private var timerHapticTask: Task<Void, Never>?
-    private var timerCompletionRevision: String?
-    private var timerCompletionSignature: String?
-    private var timerScheduleToken: String?
-    private var scheduledTimerCompletion: (revision: String, deadline: Double, notificationID: String)?
+
+    private struct TimerCompletion {
+        var id: String
+        var timerKey: String
+        var deadline: TimeInterval
+        var notificationID: String?
+        var task: Task<Void, Never>?
+    }
+    private var activityCompletion: TimerCompletion?
+    private var restCompletion: TimerCompletion?
+    // Completions whose timer state ended at its deadline; they still need
+    // (or just received) their single buzz.
+    private var endingCompletions: [TimerCompletion] = []
+    private var finishedCompletions: [(id: String, timerKey: String, deadline: TimeInterval)] = []
     private var lastTimerSnapshotAt: Double?
     private var lastTimerTransferSignature: String?
     private let timerNotificationKey = "Rhythm.watchActivityTimerNotification"
@@ -216,68 +276,145 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
     }
 
     private func scheduleTimerCompletion() {
-        let signature = activityTimer.map {
-            "\($0.revision):\($0.isRunning):\($0.startedAt ?? -1):\($0.duration)"
-        } ?? "none"
-        guard timerCompletionSignature != signature else { return }
-        timerCompletionSignature = signature
-        let center = UNUserNotificationCenter.current()
-        // A phone expiry snapshot can arrive just before the local deadline
-        // task resumes. Deliver that expired timer's feedback before cancelling.
-        if let previous = scheduledTimerCompletion,
-           TimerCompletionPolicy.decision(deadline: previous.deadline,
-               now: Date().timeIntervalSince1970, appState: timerCompletionAppState,
-               workoutSessionIsRunningOrPaused: workoutSessionIsRunningOrPaused,
-               alreadyDelivered: timerCompletionRevision == previous.revision) == .playInAppHaptic {
-            deliverTimerCompletionHaptic(revision: previous.revision,
-                notificationID: previous.notificationID, center: center)
+        let timer = activityTimer
+        replaceCompletion(\.activityCompletion, id: timer?.revision,
+            timerKey: timer.map { "activity:\($0.activityId):\($0.setId)" },
+            deadline: timer.flatMap { timer in
+                timer.isRunning ? timer.startedAt.map { ($0 + timer.duration * 1000) / 1000 } : nil
+            },
+            reachedEnd: timer.flatMap { $0.isRunning ? nil : $0.elapsed >= $0.duration },
+            notificationBody: timer?.title)
+    }
+
+    private func scheduleRestCompletion() {
+        let rest = currentSet.flatMap { set -> (key: String, deadline: TimeInterval)? in
+            guard set.timerLabel == "Rest timer", let key = set.key, let deadline = set.deadline else { return nil }
+            return (key, deadline / 1000)
         }
-        scheduledTimerCompletion = nil
-        timerHapticTask?.cancel()
-        let token = UUID().uuidString
-        timerScheduleToken = token
-        if let previousID = UserDefaults.standard.string(forKey: timerNotificationKey) {
-            center.removePendingNotificationRequests(withIdentifiers: [previousID])
-            UserDefaults.standard.removeObject(forKey: timerNotificationKey)
-        }
-        guard let timer = activityTimer, timer.isRunning,
-              let origin = timer.startedAt else { return }
-        let delay = (origin + timer.duration * 1000) / 1000 - Date().timeIntervalSince1970
-        guard delay > 0, timerCompletionRevision != timer.revision else { return }
-        let revision = timer.revision
-        let deadline = (origin + timer.duration * 1000) / 1000
-        let notificationID = "rhythm.activityTimer.complete.\(token)"
-        scheduledTimerCompletion = (revision, deadline, notificationID)
-        UserDefaults.standard.set(notificationID, forKey: timerNotificationKey)
-        timerHapticTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self,
-                  self.timerScheduleToken == token else { return }
-            let decision = TimerCompletionPolicy.decision(deadline: deadline,
-                now: Date().timeIntervalSince1970, appState: self.timerCompletionAppState,
-                workoutSessionIsRunningOrPaused: self.workoutSessionIsRunningOrPaused,
-                alreadyDelivered: self.timerCompletionRevision == revision)
-            if decision == .playInAppHaptic {
-                self.deliverTimerCompletionHaptic(revision: revision,
-                    notificationID: notificationID, center: center)
+        // Rest timers run only during a workout session, which keeps the app
+        // running for the in-app haptic, so they need no notification.
+        replaceCompletion(\.restCompletion, id: rest.map { "rest:\($0.key):\($0.deadline)" },
+            timerKey: rest.map { "rest:\($0.key)" }, deadline: rest?.deadline,
+            reachedEnd: nil, notificationBody: nil)
+    }
+
+    private func replaceCompletion(_ slot: ReferenceWritableKeyPath<WorkoutController, TimerCompletion?>,
+        id: String?, timerKey: String?, deadline: TimeInterval?, reachedEnd: Bool?,
+        notificationBody: String?) {
+        let now = Date().timeIntervalSince1970
+        if let current = self[keyPath: slot] {
+            guard current.id != id || current.timerKey != timerKey || current.deadline != deadline else { return }
+            self[keyPath: slot] = nil
+            let sameTimer = current.timerKey == timerKey
+            if sameTimer, let deadline, deadline > now,
+               abs(deadline - current.deadline) <= TimerCompletionPolicy.clockTolerance {
+                // The same run re-synced under a new revision; the new schedule takes over.
+                cancelCompletion(current)
+            } else {
+                endCompletion(current, reachedEnd: sameTimer ? reachedEnd : nil, now: now)
             }
         }
+        guard let id, let timerKey, let deadline, deadline > now,
+              !isFinished(id: id, timerKey: timerKey, deadline: deadline) else { return }
+        var completion = TimerCompletion(id: id, timerKey: timerKey, deadline: deadline,
+            notificationID: notificationBody == nil ? nil
+                : "rhythm.activityTimer.complete.\(UUID().uuidString)")
+        completion.task = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(deadline - Date().timeIntervalSince1970))
+            guard !Task.isCancelled, let self else { return }
+            self.completionDeadlineReached(id: id)
+        }
+        self[keyPath: slot] = completion
+        if let notificationBody { scheduleCompletionNotification(completion, body: notificationBody) }
+    }
+
+    private func endCompletion(_ completion: TimerCompletion, reachedEnd: Bool?, now: TimeInterval) {
+        endingCompletions.removeAll { $0.deadline < now - 60 }
+        switch TimerCompletionPolicy.replacement(deadline: completion.deadline, now: now,
+            reachedEnd: reachedEnd, appState: timerCompletionAppState,
+            workoutSessionIsRunningOrPaused: workoutSessionIsRunningOrPaused,
+            alreadyDelivered: isFinished(completion)) {
+        case .cancel:
+            cancelCompletion(completion)
+        case .awaitDeadline:
+            endingCompletions.append(completion)
+        case .playInAppHaptic:
+            completion.task?.cancel()
+            deliverTimerCompletionHaptic(completion)
+        case .keepSystemNotification:
+            // The pending notification stays; keep it matchable in willPresent.
+            completion.task?.cancel()
+            endingCompletions.append(completion)
+        case .doNothing:
+            completion.task?.cancel()
+        }
+    }
+
+    private func cancelCompletion(_ completion: TimerCompletion) {
+        completion.task?.cancel()
+        guard let notificationID = completion.notificationID else { return }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notificationID])
+        if UserDefaults.standard.string(forKey: timerNotificationKey) == notificationID {
+            UserDefaults.standard.removeObject(forKey: timerNotificationKey)
+        }
+    }
+
+    private func liveCompletion(where matches: (TimerCompletion) -> Bool) -> TimerCompletion? {
+        ([activityCompletion, restCompletion].compactMap { $0 } + endingCompletions).first(where: matches)
+    }
+
+    private func isFinished(id: String, timerKey: String, deadline: TimeInterval) -> Bool {
+        finishedCompletions.contains {
+            $0.id == id || ($0.timerKey == timerKey
+                && abs($0.deadline - deadline) <= TimerCompletionPolicy.clockTolerance)
+        }
+    }
+
+    private func isFinished(_ completion: TimerCompletion) -> Bool {
+        isFinished(id: completion.id, timerKey: completion.timerKey, deadline: completion.deadline)
+    }
+
+    private func markFinished(_ completion: TimerCompletion) {
+        finishedCompletions = Array((finishedCompletions
+            + [(completion.id, completion.timerKey, completion.deadline)]).suffix(16))
+    }
+
+    private func completionDeadlineReached(id: String) {
+        guard let completion = liveCompletion(where: { $0.id == id }) else { return }
+        let decision = TimerCompletionPolicy.decision(deadline: completion.deadline,
+            now: Date().timeIntervalSince1970, appState: timerCompletionAppState,
+            workoutSessionIsRunningOrPaused: workoutSessionIsRunningOrPaused,
+            alreadyDelivered: isFinished(completion))
+        if decision == .playInAppHaptic {
+            deliverTimerCompletionHaptic(completion)
+        }
+    }
+
+    private func scheduleCompletionNotification(_ completion: TimerCompletion, body: String) {
+        guard let notificationID = completion.notificationID else { return }
+        UserDefaults.standard.set(notificationID, forKey: timerNotificationKey)
+        // A workout session keeps the in-app haptic reliable; a slightly later
+        // trigger lets that haptic remove the notification before it can also buzz.
+        let delay: TimeInterval = workoutSessionIsRunningOrPaused ? 1 : 0
+        let center = UNUserNotificationCenter.current()
         Task { [weak self] in
             let authorized = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-            guard authorized, let self, self.timerScheduleToken == token else { return }
-            let remaining = (origin + timer.duration * 1000) / 1000 - Date().timeIntervalSince1970
+            guard authorized, let self,
+                  self.liveCompletion(where: { $0.notificationID == notificationID }) != nil else { return }
+            let remaining = completion.deadline - Date().timeIntervalSince1970
             guard remaining > 0 else { return }
             let content = UNMutableNotificationContent()
             content.title = "Timer complete"
-            content.body = timer.title
+            content.body = body
             content.sound = .default
-            content.userInfo = [Self.timerNotificationRevisionKey: revision]
+            content.userInfo = [Self.timerNotificationRevisionKey: completion.id]
             let request = UNNotificationRequest(identifier: notificationID, content: content,
-                trigger: UNTimeIntervalNotificationTrigger(timeInterval: remaining, repeats: false))
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: remaining + delay, repeats: false))
             try? await center.add(request)
             // An old authorization/add continuation must not re-install a timer
             // cancelled by a pause or a newer snapshot. Each schedule has its own ID.
-            if self.timerScheduleToken != token || self.timerCompletionRevision == revision {
+            if self.liveCompletion(where: { $0.notificationID == notificationID }) == nil
+                || self.isFinished(completion) {
                 center.removePendingNotificationRequests(withIdentifiers: [notificationID])
                 center.removeDeliveredNotifications(withIdentifiers: [notificationID])
             }
@@ -297,17 +434,26 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
         session?.state == .running || session?.state == .paused
     }
 
-    private func deliverTimerCompletionHaptic(revision: String, notificationID: String,
-        center: UNUserNotificationCenter) {
-        guard timerCompletionRevision != revision else { return }
-        timerCompletionRevision = revision
-        timerHapticTask?.cancel()
+    private func deliverTimerCompletionHaptic(_ completion: TimerCompletion) {
+        guard !isFinished(completion) else { return }
+        markFinished(completion)
+        completion.task?.cancel()
+        guard let notificationID = completion.notificationID else {
+            WKInterfaceDevice.current().play(.notification)
+            return
+        }
+        let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [notificationID])
-        center.removeDeliveredNotifications(withIdentifiers: [notificationID])
         if UserDefaults.standard.string(forKey: timerNotificationKey) == notificationID {
             UserDefaults.standard.removeObject(forKey: timerNotificationKey)
         }
-        WKInterfaceDevice.current().play(.notification)
+        // If the system notification already fired (for example while the app
+        // was suspended), it already buzzed; do not buzz a second time.
+        Task {
+            let delivered = await center.deliveredNotifications().map(\.request.identifier)
+            guard !delivered.contains(notificationID) else { return }
+            WKInterfaceDevice.current().play(.notification)
+        }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -318,15 +464,14 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
         Task { @MainActor [weak self] in
             guard let self,
                   let revision,
-                  let scheduled = self.scheduledTimerCompletion,
-                  scheduled.notificationID == identifier,
-                  scheduled.revision == revision,
-                  self.timerCompletionRevision != revision else {
+                  let completion = self.liveCompletion(where: { $0.notificationID == identifier }),
+                  completion.id == revision,
+                  !self.isFinished(completion) else {
                 completionHandler([])
                 return
             }
-            self.timerCompletionRevision = revision
-            self.timerHapticTask?.cancel()
+            self.markFinished(completion)
+            completion.task?.cancel()
             completionHandler([.sound, .banner, .list])
         }
     }
@@ -348,6 +493,11 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
             }
         }
         timerSyncPending = !timerActions.isEmpty
+        // A running timer restored from disk is rescheduled under a new ID.
+        if let previousID = UserDefaults.standard.string(forKey: timerNotificationKey) {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [previousID])
+            UserDefaults.standard.removeObject(forKey: timerNotificationKey)
+        }
         scheduleTimerCompletion()
         if WCSession.isSupported() {
             WCSession.default.delegate = self
@@ -377,11 +527,30 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         Task { @MainActor in
+            if let requestedAt = applicationContext["sessionEnd"] as? Double { receiveSessionEnd(requestedAt) }
             if let json = applicationContext["activityTimer"] as? String { receiveActivityTimer(json) }
             if let json = applicationContext["rhythmSet"] as? String,
                let set = try? JSONDecoder().decode(CurrentSet.self, from: Data(json.utf8)) {
                 currentSet = set
             }
+        }
+    }
+
+    private func receiveSessionEnd(_ requestedAt: Double) {
+        guard requestedAt.isFinite else { return }
+        pendingSessionEnd = max(pendingSessionEnd ?? requestedAt, requestedAt)
+        applySessionEnd()
+    }
+
+    private func applySessionEnd() {
+        guard let requestedAt = pendingSessionEnd else { return }
+        switch SessionEndPolicy.decision(requestedAt: requestedAt,
+            workoutRequestedAt: workoutRequestedAt, busy: busy) {
+        case .wait: return
+        case .discard: pendingSessionEnd = nil
+        case .finish:
+            pendingSessionEnd = nil
+            Task { await finish() }
         }
     }
 
@@ -404,6 +573,13 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
     func sendSetAction(_ action: String, key: String) async {
         guard let session, !completing else { return }
         completing = true
+        if action == "endRest", let rest = restCompletion,
+           rest.deadline > Date().timeIntervalSince1970 {
+            // Ending rest early never buzzes, even if the phone reports it late.
+            restCompletion = nil
+            cancelCompletion(rest)
+            markFinished(rest)
+        }
         do {
             if WCSession.isSupported(), WCSession.default.isReachable {
                 WCSession.default.sendMessage(["setAction": "\(action):\(key)"], replyHandler: nil) { _ in
@@ -426,6 +602,8 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
     private var watchIsActive = false
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
+    private var workoutRequestedAt: Double?
+    private var pendingSessionEnd: Double?
 
     func handle(_ configuration: HKWorkoutConfiguration) {
         Task { await start(configuration) }
@@ -435,6 +613,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
         guard startedAt == nil, !busy else { return }
         busy = true
         defer { busy = false }
+        workoutRequestedAt = Date().timeIntervalSince1970 * 1000
         error = nil
         saved = false
         if configuration.activityType == .other {
@@ -490,6 +669,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
                 catch { NSLog("Rhythm workout mirroring failed: %@", error.localizedDescription) }
             }
         } catch {
+            workoutRequestedAt = nil
             self.error = error.localizedDescription
         }
     }
@@ -537,6 +717,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
         currentSet = nil
         self.session = nil
         self.builder = nil
+        workoutRequestedAt = nil
         startedAt = nil
         pausedAt = nil
         publishState()
@@ -611,6 +792,12 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
                     }
                     continue
                 }
+                if let command, command.hasPrefix("sessionEnd:") {
+                    if let requestedAt = Double(command.dropFirst("sessionEnd:".count)) {
+                        receiveSessionEnd(requestedAt)
+                    }
+                    continue
+                }
                 switch command {
                 case "pause" where pausedAt == nil: togglePause()
                 case "resume" where pausedAt != nil: togglePause()
@@ -636,6 +823,7 @@ final class WorkoutController: NSObject, ObservableObject, WKApplicationDelegate
             routeStartedAt = nil
             session = nil
             builder = nil
+            workoutRequestedAt = nil
             startedAt = nil
             pausedAt = nil
             publishState()

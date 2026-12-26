@@ -9,7 +9,6 @@ import {
   AccessibilityInfo,
   Alert,
   Animated,
-  AppState,
   Text,
   TouchableOpacity,
   View,
@@ -22,6 +21,7 @@ import { batchUpdateActivities } from '../redux/activitySlice';
 import { usePreferences } from '../context/PreferencesContext';
 import { useWorkoutSession } from '../context/WorkoutSessionContext';
 import { useTimerActions, useTimerMetadata } from '../context/TimerContext';
+import { useTimedSetFinishHandler } from '../context/TimedSetAutoComplete';
 import { useTheme } from '../theme/ThemeContext';
 import { useUnfinishedWorkoutNotifications } from '../hooks/useUnfinishedWorkoutNotification';
 import {
@@ -34,8 +34,8 @@ import {
   buildExecutionUnits,
   describeAutoAdvance,
   ExecutionSetChange,
+  getAutoCompleteChange,
   getExecutionOutcome,
-  getFinishedSetCountdown,
   getNextUnit,
 } from '../shared/workoutExecution';
 import { watchWorkout } from '../modules/watch-workout';
@@ -231,16 +231,12 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
         sessionControls.current.route,
         sessionControls.current.params
       );
-    else {
-      if (watchState) watchWorkout?.control('end').catch(console.warn);
-      navigation.goBack();
-    }
-  }, [sessionControls.current, timerId, activities, navigation, watchState]);
+    else navigation.goBack();
+  }, [sessionControls.current, timerId, activities, navigation]);
 
   const moveNext = () => {
     const next = sessionControls.advance(timerId);
     if (next) navigation.replace(next.route, next.params);
-    else if (watchState) controlWatch('end');
     return next;
   };
   const handleChanges = (changes: ExecutionSetChange[]) => {
@@ -306,17 +302,16 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
     );
   };
   const completeFinishedSet = (setId: string) => {
-    const latest = latestActivities();
-    if (!latest.every(activity => activity.autoAdvanceSets ?? autoAdvanceSets))
-      return;
-    const entry = buildExecutionUnits(latest, grouped)
-      .flatMap(unit => unit.entries)
-      .find(candidate => candidate.set.id === setId);
     // Already completed (by hand, the Watch, or an earlier pass): do nothing.
-    if (!entry || entry.set.completed) return;
-    const outcome = handleChanges([
-      { activityId: entry.activity.id, setId, updates: { completed: true } },
-    ]);
+    const autoComplete = getAutoCompleteChange(
+      latestActivities(),
+      grouped,
+      setId,
+      autoAdvanceSets
+    );
+    if (!autoComplete) return;
+    const { entry } = autoComplete;
+    const outcome = handleChanges([autoComplete.change]);
     if (!outcome) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const message = describeAutoAdvance(
@@ -395,36 +390,9 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
       useNativeDriver: true,
     }).start();
   }, [autoAdvance, bannerOffset]);
-  // The single place that turns a finished set countdown into a completed
-  // set. A pause keeps time remaining and a reset, stop, or skip clears the
-  // countdown, so only a timer that runs out gets here.
-  const completeFinishedSetRef = useRef(completeFinishedSet);
-  completeFinishedSetRef.current = completeFinishedSet;
-  const previousTimer = useRef(timer);
-  const handledFinish = useRef<string | null>(null);
-  const pendingFinish = useRef<string | null>(null);
-  useEffect(() => {
-    const previous = previousTimer.current;
-    previousTimer.current = timer;
-    const setId = getFinishedSetCountdown(previous, timer, timerId);
-    if (!setId) return;
-    const key = `${setId}:${previous.startedAt}`;
-    if (handledFinish.current === key) return;
-    handledFinish.current = key;
-    if (AppState.currentState === 'active')
-      completeFinishedSetRef.current(setId);
-    else pendingFinish.current = setId;
-  }, [timer, timerId]);
-  useEffect(() => {
-    // A countdown that ends in the background completes once on return.
-    const subscription = AppState.addEventListener('change', state => {
-      const setId = pendingFinish.current;
-      if (state !== 'active' || !setId) return;
-      pendingFinish.current = null;
-      completeFinishedSetRef.current(setId);
-    });
-    return () => subscription.remove();
-  }, []);
+  // TimedSetAutoCompleteProvider notices a finished set countdown (also one
+  // that ended in the background) and hands it to this screen while it is open.
+  useTimedSetFinishHandler(timerId, completeFinishedSet);
   const watchSetExchange = useRef(async (_isActive: () => boolean) => {});
   watchSetExchange.current = async isActive => {
     const latest = store.getState().activities.data;
@@ -574,6 +542,7 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
   const selectedSet = activities
     .find(activity => activity.id === plateTarget?.activityId)
     ?.sets?.find(set => set.id === plateTarget?.setId);
+  const showWatchStatus = inSession && autoRecordWatch && !!watchWorkout;
   return (
     <>
       <WorkoutExecutionLayout
@@ -776,16 +745,29 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
           </View>
         }
       >
-        {inSession && autoRecordWatch && watchWorkout && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <Text style={{ flex: 1, color: colors.textSecondary }}>
-              {watchState === 'paused'
-                ? 'Apple Watch workout paused'
-                : watchState
-                  ? 'Recording on Apple Watch'
-                  : 'Watch recording unconfirmed'}
-            </Text>
-            {canStartWatch &&
+        {(showWatchStatus || (inSession && watchState)) && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: showWatchStatus ? 12 : 16,
+            }}
+          >
+            {showWatchStatus ? (
+              <Text style={{ flex: 1, color: colors.textSecondary }}>
+                {watchState === 'paused'
+                  ? 'Apple Watch workout paused'
+                  : watchState
+                    ? 'Recording on Apple Watch'
+                    : 'Watch recording unconfirmed'}
+              </Text>
+            ) : (
+              <Text style={{ flex: 1, color: colors.text }}>
+                Apple Watch workout
+              </Text>
+            )}
+            {showWatchStatus &&
+              canStartWatch &&
               (!watchState ||
                 (needsHandoff &&
                   (plannedType ? matchesPlan === false : true))) && (
@@ -808,42 +790,39 @@ export default function WorkoutExecutionScreen({ navigation, route }: any) {
                   </Text>
                 </TouchableOpacity>
               )}
-          </View>
-        )}
-        {inSession && watchState && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-            <Text style={{ flex: 1, color: colors.text }}>
-              Apple Watch workout
-            </Text>
-            <Text
-              accessibilityRole="button"
-              style={{ color: colors.primary.foreground }}
-              onPress={() =>
-                controlWatch(watchState === 'paused' ? 'resume' : 'pause')
-              }
-            >
-              {watchState === 'paused' ? 'Resume' : 'Pause'}
-            </Text>
-            <Text
-              accessibilityRole="button"
-              style={{ color: colors.textSecondary }}
-              onPress={() =>
-                Alert.alert(
-                  'End Apple Watch workout?',
-                  'The workout will be saved to Apple Health.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'End workout',
-                      style: 'destructive',
-                      onPress: () => controlWatch('end'),
-                    },
-                  ]
-                )
-              }
-            >
-              End
-            </Text>
+            {inSession && watchState && (
+              <>
+                <Text
+                  accessibilityRole="button"
+                  style={{ color: colors.primary.foreground }}
+                  onPress={() =>
+                    controlWatch(watchState === 'paused' ? 'resume' : 'pause')
+                  }
+                >
+                  {watchState === 'paused' ? 'Resume' : 'Pause'}
+                </Text>
+                <Text
+                  accessibilityRole="button"
+                  style={{ color: colors.textSecondary }}
+                  onPress={() =>
+                    Alert.alert(
+                      'End Apple Watch workout?',
+                      'The workout will be saved to Apple Health.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'End workout',
+                          style: 'destructive',
+                          onPress: () => controlWatch('end'),
+                        },
+                      ]
+                    )
+                  }
+                >
+                  End
+                </Text>
+              </>
+            )}
           </View>
         )}
         <WorkoutExecutionSets

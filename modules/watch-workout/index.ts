@@ -27,5 +27,6 @@ export const watchWorkout =
         ): { remove(): void };
         state(): Promise<'running' | 'paused' | null>;
         control(command: 'pause' | 'resume' | 'end'): Promise<void>;
+        endSession?(requestedAt: number): Promise<void>;
       }>('WatchWorkout')
     : null;
